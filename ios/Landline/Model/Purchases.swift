@@ -244,7 +244,11 @@ final class Purchases {
                 if id == LandlineProducts.trial, remindersEnabled {
                     await askForReminderPermission()
                 }
-                if await refresh(), access.hasFullAccess() { message = "Landline is ready. Every feature is unlocked." }
+                if await refresh(), access.hasFullAccess() {
+                    message = "Landline is ready. Every feature is unlocked."
+                    // `RootView` offers the rating prompt once nothing is on top.
+                    if id == LandlineProducts.unlock { RatingPrompt().recordUnlockPurchase() }
+                }
             case .pending:
                 message = "Waiting for App Store approval. Landline will unlock when the purchase is approved."
             case .cancelled: break

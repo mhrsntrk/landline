@@ -46,4 +46,17 @@ final class RatingPromptTests: XCTestCase {
         XCTAssertFalse(prompt().recordSession(liveFor: 120, hasAccess: true))
         XCTAssertTrue(prompt("1.6").recordSession(liveFor: 120, hasAccess: true))
     }
+
+    func testUnlockPurchaseAsksWithoutSessions() {
+        XCTAssertTrue(prompt().recordUnlockPurchase())
+        XCTAssertTrue(defaults.bool(forKey: RatingPrompt.pendingKey))
+        XCTAssertEqual(prompt().goodSessions, 0)
+    }
+
+    func testUnlockPurchaseRespectsOncePerVersion() {
+        prompt().markAsked()
+        XCTAssertFalse(prompt().recordUnlockPurchase())
+        XCTAssertFalse(defaults.bool(forKey: RatingPrompt.pendingKey))
+        XCTAssertTrue(prompt("1.6").recordUnlockPurchase())
+    }
 }

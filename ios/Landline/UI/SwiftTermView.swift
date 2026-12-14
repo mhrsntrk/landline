@@ -491,6 +491,21 @@ struct FlickDecay: Equatable {
     }
 }
 
+/// How far up the wheel has been sent and not yet brought back down.
+///
+/// Positive notches are up (into history), negative down. Floored at zero
+/// because a swipe down past the bottom scrolls nothing that a rewind would
+/// need to undo. Pure so the arithmetic is testable without a view.
+struct WheelRewindLedger: Equatable {
+    private(set) var pending = 0
+
+    mutating func record(_ notches: Int) {
+        pending = max(0, pending + notches)
+    }
+
+    mutating func reset() { pending = 0 }
+}
+
 /// Makes a vertical swipe over the terminal scroll while the far end is reading
 /// the mouse.
 ///
@@ -557,6 +572,10 @@ final class TerminalSwipeScroller: NSObject, UIGestureRecognizerDelegate {
     /// swipe resigns once rather than on every callback.
     private var didDismissKeyboard = false
 
+    /// Wheel notches this scroller has sent upward and not yet taken back.
+    /// See `rewind()`.
+    private var ledger = WheelRewindLedger()
+
     func attach(to view: TerminalView) {
         detach()
         self.view = view
@@ -569,6 +588,7 @@ final class TerminalSwipeScroller: NSObject, UIGestureRecognizerDelegate {
 
     func detach() {
         stopCoasting()
+        ledger.reset()
         if let pan, let view { view.removeGestureRecognizer(pan) }
         pan = nil
         view = nil
@@ -716,6 +736,9 @@ final class TerminalSwipeScroller: NSObject, UIGestureRecognizerDelegate {
         // reporting — so it is re-read per emission rather than latched.
         guard terminal.mouseMode != .off else {
             stopCoasting()
+            // Whoever was reading those notches has stopped listening for
+            // them, so there is nothing left to take back.
+            ledger.reset()
             return
         }
         let hit = Self.cell(of: view, at: reportPoint)
@@ -735,6 +758,32 @@ final class TerminalSwipeScroller: NSObject, UIGestureRecognizerDelegate {
                                pixelX: hit.pixelX,
                                pixelY: hit.pixelY)
         }
+        ledger.record(notches)
+    }
+
+    // MARK: Rewind
+
+    /// Scrolls back down by exactly as much as this scroller scrolled up, so
+    /// what is pasted next lands at the prompt instead of in history.
+    ///
+    /// Under tmux with `mouse on`, a swipe up is a wheel-up, and tmux answers
+    /// the first one by entering copy mode. Everything typed or pasted after
+    /// that is read as copy-mode commands, so a paste vanishes: no error, no
+    /// text, nothing at the prompt. That is how an OAuth code pasted into
+    /// `claude auth login` after scrolling up to read the URL was lost.
+    ///
+    /// tmux's default wheel binding enters copy mode with `-e`, which leaves it
+    /// again on reaching the bottom, so sending the same number of notches down
+    /// undoes it. This is the touch version of a desktop terminal scrolling to
+    /// the bottom on input. Only what this scroller itself sent is undone:
+    /// copy mode entered from the keyboard is the user's and is left alone,
+    /// and an overcount (a swipe past the top of history) costs a few wheel
+    /// downs at a prompt that ignores them.
+    func rewind() {
+        guard ledger.pending > 0 else { return }
+        stopCoasting()
+        emit(-ledger.pending)
+        ledger.reset()
     }
 
     /// The cell height, derived from the laid-out grid rather than from
@@ -787,6 +836,13 @@ final class TerminalSwipeScroller: NSObject, UIGestureRecognizerDelegate {
 final class TerminalController {
     /// Bytes the user typed or pasted that should go to the PTY.
     var onSend: ((Data) -> Void)?
+
+    /// The edit menu's Paste. The screen owns the connection, so it owns this.
+    var onPaste: (() -> Void)?
+
+    /// Undoes the swipe scroller's wheel-ups. Set by the representable, which
+    /// owns the gesture. See `TerminalSwipeScroller.rewind()`.
+    var rewindScroll: (() -> Void)?
 
     /// Bytes of scrollback replay still to be fed.
     ///
@@ -900,6 +956,7 @@ final class TerminalController {
 
     func attach(to view: TerminalView) {
         terminalView = view
+        (view as? LandlineTerminalView)?.onPaste = { [weak self] in self?.onPaste?() }
         if coalescing { startLink() }
         if measuring { probe.start() }
     }
@@ -1812,6 +1869,17 @@ enum TerminalFont {
 /// image protocols (sixel, kitty graphics), which it does not implement. Every
 /// other window command still goes to `super`.
 final class LandlineTerminalView: TerminalView {
+    /// Where the edit menu's Paste goes. Set by `TerminalController`, which
+    /// sends it on the same path as the PASTE key: scroll back to the prompt
+    /// first, one bracketed chunk, no latch folding. nil falls back to
+    /// SwiftTerm's own paste.
+    var onPaste: (() -> Void)?
+
+    override func paste(_ sender: Any?) {
+        guard let onPaste else { return super.paste(sender) }
+        onPaste()
+    }
+
     override func windowCommand(
         source: Terminal,
         command: Terminal.WindowManipulationCommand
@@ -1902,6 +1970,9 @@ struct SwiftTermView: UIViewRepresentable {
             store?.scrollSpeed ?? .default
         }
         context.coordinator.scroller.attach(to: view)
+        controller.rewindScroll = { [weak scroller = context.coordinator.scroller] in
+            scroller?.rewind()
+        }
 
         DispatchQueue.main.async {
             guard !DemoSeed.holdsKeyboard else { return }

@@ -6,8 +6,9 @@ import Foundation
 //
 // The rule: someone has had three sessions that held a live shell for at least
 // a minute, they still have access (an expired trial is the worst moment to
-// ask), and they have not been asked on this version yet. The ask happens after
-// the terminal is closed, never while a shell is on screen.
+// ask), and they have not been asked on this version yet. Buying the unlock is
+// the other moment: someone who just paid has said the app works for them. The
+// ask happens with no terminal on screen, never while a shell is showing.
 
 /// How many terminal screens are on screen right now. SwiftUI does not promise
 /// whether a replacing terminal's `onAppear` runs before or after the old one's
@@ -18,6 +19,8 @@ import Foundation
 
 struct RatingPrompt {
     static let minimumLive: TimeInterval = 60
+    /// The App Store's write-a-review sheet for this app.
+    static let writeReviewURL = URL(string: "https://apps.apple.com/app/id6808344753?action=write-review")!
     static let sessionsNeeded = 3
 
     static let countKey = "ratingPrompt.goodSessions"
@@ -46,6 +49,15 @@ struct RatingPrompt {
         let count = goodSessions + 1
         defaults.set(count, forKey: Self.countKey)
         guard hasAccess, count >= Self.sessionsNeeded, !askedThisVersion else { return false }
+        defaults.set(true, forKey: Self.pendingKey)
+        return true
+    }
+
+    /// Records a completed unlock purchase. Returns true, and sets the pending
+    /// flag, unless this version has already asked.
+    @discardableResult
+    func recordUnlockPurchase() -> Bool {
+        guard !askedThisVersion else { return false }
         defaults.set(true, forKey: Self.pendingKey)
         return true
     }
