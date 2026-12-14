@@ -1,5 +1,6 @@
 import SwiftUI
 import QuartzCore
+import UIKit
 
 /// The keys a shell needs that a phone keyboard does not have, drawn as an
 /// instrument keypad rather than as iOS buttons: mono micro-caps labels, 0.5pt
@@ -40,6 +41,10 @@ struct KeyBar: View {
 
     /// Opens the snippet picker. Nil disables that key, for the same reasons.
     var snippets: (() -> Void)?
+
+    /// Receives the clipboard's text when the PASTE key is pressed. Nil
+    /// disables that key, for the same reasons.
+    var paste: ((String) -> Void)?
 
     @Environment(\.displayScale) private var displayScale
 
@@ -156,6 +161,8 @@ struct KeyBar: View {
             sheetKey(key, open: attach)
         case .insertSnippet:
             sheetKey(key, open: snippets)
+        case .paste:
+            PasteKeyCell(key: key, paste: paste)
         }
     }
 
@@ -251,6 +258,80 @@ struct KeyCellLabel: View {
                 .tracking(0)
         } else {
             Text(key.label)
+        }
+    }
+}
+
+// MARK: - Paste
+
+/// The PASTE key, built on the system's `UIPasteControl`.
+///
+/// A plain button that reads `UIPasteboard` asks iOS for consent on every
+/// press, and on iOS 27 a read from a button was seen to come back empty with
+/// no prompt at all. The system paste control is the one control iOS treats as
+/// consent in itself: no prompt, and it disables itself while the clipboard
+/// holds no text, which is the feedback an empty clipboard needs. The cost is
+/// that the system draws it, so it is an icon in the chrome's ink rather than
+/// a Nerd Font glyph.
+private struct PasteKeyCell: View {
+    let key: ResolvedKey
+    let paste: ((String) -> Void)?
+
+    var body: some View {
+        if let paste {
+            SystemPasteControl(paste: paste)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel(Text(key.accessibility))
+        } else {
+            Button {} label: { KeyCellLabel(key: key) }
+                .buttonStyle(KeyCellStyle(latched: false))
+                .disabled(true)
+                .accessibilityLabel(Text(key.accessibility))
+        }
+    }
+}
+
+private struct SystemPasteControl: UIViewRepresentable {
+    let paste: (String) -> Void
+
+    func makeUIView(context: Context) -> UIPasteControl {
+        let configuration = UIPasteControl.Configuration()
+        configuration.displayMode = .iconOnly
+        configuration.cornerStyle = .fixed
+        configuration.cornerRadius = 0
+        configuration.baseForegroundColor = UIColor(Theme.ink)
+        // Not `.clear`: the control renders a clear base as black. The bar's own
+        // panel colour makes it read as one more cell.
+        configuration.baseBackgroundColor = UIColor(Theme.panel)
+        let control = UIPasteControl(configuration: configuration)
+        control.target = context.coordinator
+        return control
+    }
+
+    func updateUIView(_ uiView: UIPasteControl, context: Context) {
+        context.coordinator.paste = paste
+    }
+
+    func makeCoordinator() -> PasteTarget { PasteTarget(paste: paste) }
+
+    /// What the control pastes into. It only has to say it takes text and hand
+    /// the text on.
+    final class PasteTarget: UIResponder {
+        var paste: (String) -> Void
+
+        init(paste: @escaping (String) -> Void) {
+            self.paste = paste
+            super.init()
+            pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self)
+        }
+
+        override func paste(itemProviders: [NSItemProvider]) {
+            guard let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) })
+            else { return }
+            _ = provider.loadObject(ofClass: NSString.self) { [weak self] object, _ in
+                guard let text = object as? String else { return }
+                DispatchQueue.main.async { self?.paste(text) }
+            }
         }
     }
 }

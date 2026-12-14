@@ -32,6 +32,9 @@ enum KeyBarAction: Hashable {
     /// `attachFile`, a key that opens something rather than sending bytes,
     /// because the bytes are not known until a person picks them.
     case insertSnippet
+    /// Pastes the clipboard. Not a fixed sequence, because the bytes are
+    /// whatever was copied, and not a sheet either: it sends on the press.
+    case paste
 
     /// A key whose bytes are fixed. Most of the catalog is this, and writing it
     /// out is what keeps those entries readable as the byte strings they are.
@@ -42,7 +45,7 @@ enum KeyBarAction: Hashable {
     var isLatch: Bool {
         switch self {
         case .latchCtrl, .latchAlt, .latchLeader: return true
-        case .send, .attachFile, .insertSnippet: return false
+        case .send, .attachFile, .insertSnippet, .paste: return false
         }
     }
 }
@@ -120,6 +123,10 @@ enum KeyBarCatalog {
                   action: .attachFile, defaultIcon: KeyBarIcon.attachDefault),
             .init(id: "snippet.insert", label: "SNIP", name: "insert a saved snippet",
                   action: .insertSnippet, defaultIcon: KeyBarIcon.snippetDefault),
+            // The long-press menu's Paste is hidden behind a 0.7s hold on a
+            // view that also scrolls and selects. This is the one-tap way in.
+            .init(id: "clipboard.paste", label: "PST", name: "paste from the clipboard",
+                  action: .paste),
         ]),
         // Answering a coding agent from a phone: pick option 1 to 3 of its
         // menu, confirm, cycle its mode, or stop it. Esc and ^C live in their
@@ -326,7 +333,7 @@ struct KeyBarKey: Identifiable, Hashable, Codable {
     /// session at all. Anyone who disagrees can move or remove it, which is
     /// what the row being a setting is for.
     static let defaultLayout: [KeyBarKey] = [
-        "esc", "tab", "file.attach",
+        "esc", "tab", "file.attach", "clipboard.paste",
         "ctrl", "alt", "leader",
         "arrow.left", "arrow.down", "arrow.up", "arrow.right",
         "sym.tilde", "sym.pipe", "sym.slash", "sym.hyphen",
@@ -494,6 +501,7 @@ extension KeyBarKey {
         case .latchCtrl, .latchAlt, .latchLeader: return "LATCHES"
         case .attachFile: return "SENDS A FILE"
         case .insertSnippet: return "TYPES A SNIPPET"
+        case .paste: return "PASTES THE CLIPBOARD"
         case .none: return "UNRESOLVED"
         }
     }

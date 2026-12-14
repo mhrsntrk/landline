@@ -24,6 +24,7 @@ struct SettingsView: View {
     var leading: HeaderLeading = .back
 
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.openURL) private var openURL
 
     @State private var route: Route?
 
@@ -69,6 +70,12 @@ struct SettingsView: View {
             Hairline()
             SummaryRow(label: "TRIAL & PURCHASE", value: "VIEW", detail: nil) {
                 route = .purchase
+            }
+            Hairline()
+            // Always here, unlike the system prompt, which iOS shows at most
+            // three times a year and may not show at all.
+            SummaryRow(label: "RATE LANDLINE", value: "APP STORE", detail: nil) {
+                openURL(RatingPrompt.writeReviewURL)
             }
         }
         .navigationDestination(item: $route) { destination in
@@ -458,6 +465,7 @@ struct KeyBarCatalogView: View {
         case .latchCtrl, .latchAlt, .latchLeader: return "LATCHES"
         case .attachFile: return "SENDS A FILE"
         case .insertSnippet: return "TYPES A SNIPPET"
+        case .paste: return "PASTES THE CLIPBOARD"
         }
     }
 }

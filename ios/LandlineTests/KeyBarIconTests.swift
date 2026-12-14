@@ -69,7 +69,7 @@ final class KeyBarIconTests: XCTestCase {
             switch entry.action {
             case .attachFile, .insertSnippet:
                 XCTAssertNotNil(icon, "\(entry.id) opens something and should wear an icon")
-            case .send, .latchCtrl, .latchAlt, .latchLeader:
+            case .send, .latchCtrl, .latchAlt, .latchLeader, .paste:
                 XCTAssertNil(icon, "\(entry.id) should print its label")
             }
         }

@@ -157,7 +157,8 @@ struct TerminalScreen: View {
                        // Only a live session has somewhere to put a file and
                        // something to type the path into.
                        attach: isLive ? { attachSourceShowing = true } : nil,
-                       snippets: isLive ? { snippetsShowing = true } : nil)
+                       snippets: isLive ? { snippetsShowing = true } : nil,
+                       paste: isLive ? { text in paste(text: text) } : nil)
             }
         }
         .background(Theme.ground)
@@ -831,6 +832,35 @@ struct TerminalScreen: View {
     private func insert(snippet: Snippet) {
         let bytes = snippet.bytes(bracketedPaste: controller.bracketedPaste)
         guard !bytes.isEmpty else { return }
+        sendPasted(bytes)
+    }
+
+    /// The edit menu's Paste. Read here, inside the menu's own action, which
+    /// is what lets iOS treat it as the user's paste rather than a prompt.
+    private func pasteClipboard() {
+        guard let text = UIPasteboard.general.string else { return }
+        paste(text: text)
+    }
+
+    /// The PASTE key and the edit menu's Paste.
+    ///
+    /// Same path as a snippet: one bracketed chunk, not through
+    /// `sendUserInput`, so a latched Ctrl cannot fold the first byte. An empty
+    /// clipboard sends nothing.
+    private func paste(text: String) {
+        guard isLive else { return }
+        let bytes = ClipboardPaste.bytes(for: text, bracketedPaste: controller.bracketedPaste)
+        guard !bytes.isEmpty else { return }
+        sendPasted(bytes)
+    }
+
+    /// Everything that pastes goes through here, so it lands at the prompt.
+    ///
+    /// The swipe scroller's wheel-ups are taken back first: under tmux with
+    /// mouse on, they put the pane in copy mode, and copy mode eats a paste
+    /// whole. See `TerminalSwipeScroller.rewind()`.
+    private func sendPasted(_ bytes: [UInt8]) {
+        controller.rewindScroll?()
         connection.send(.stdin(Data(bytes)))
     }
 
@@ -843,7 +873,7 @@ struct TerminalScreen: View {
     private func insert(path: String) {
         let bytes = PathInsertion.bytes(for: path, bracketedPaste: controller.bracketedPaste)
         guard !bytes.isEmpty else { return }
-        connection.send(.stdin(Data(bytes)))
+        sendPasted(bytes)
     }
 
     private func closedContent(reason: String) -> some View {
@@ -963,6 +993,7 @@ struct TerminalScreen: View {
             store.update(current)
         }
         controller.onSend = { data in sendUserInput(data) }
+        controller.onPaste = { pasteClipboard() }
         controller.onResize = { newCols, newRows in
             cols = newCols
             rows = newRows

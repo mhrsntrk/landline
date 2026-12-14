@@ -199,7 +199,7 @@ final class KeyBarLayoutTests: XCTestCase {
     /// so an existing user opening this build sees no regression.
     func testDefaultLayoutIsTodaysRowPlusTheLeaderAndAttach() {
         let ids = KeyBarKey.defaultLayout.map(\.catalogID)
-        XCTAssertEqual(ids, ["esc", "tab", "file.attach", "ctrl", "alt", "leader",
+        XCTAssertEqual(ids, ["esc", "tab", "file.attach", "clipboard.paste", "ctrl", "alt", "leader",
                              "arrow.left", "arrow.down", "arrow.up", "arrow.right",
                              "sym.tilde", "sym.pipe", "sym.slash", "sym.hyphen"])
         XCTAssertEqual(KeyBarKey.defaultLayout.compactMap(\.resolved).count,
