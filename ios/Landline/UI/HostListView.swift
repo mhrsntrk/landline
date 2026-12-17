@@ -44,6 +44,8 @@ struct HostListView: View {
     /// it can share the stack with `openedHost` without the two colliding.
     @State private var settingsRoute: SettingsRoute?
     @State private var showingPurchase = false
+    @AppStorage(FreeSessions.offerPendingKey) private var offerPending = false
+    @AppStorage(AttentionNotices.decidedKey) private var noticesDecided = false
 
     private enum SettingsRoute: String, Hashable { case settings }
 
@@ -94,6 +96,17 @@ struct HostListView: View {
         .toolbar(.hidden, for: .navigationBar)
         .toolbarBackground(Theme.ground, for: .navigationBar)
         .preferredColorScheme(.dark)
+        .onChange(of: offerPending, initial: true) { _, pending in
+            guard pending else { return }
+            Task {
+                // As the rating prompt does: after the terminal has gone, and
+                // never over a shell.
+                try? await Task.sleep(for: .milliseconds(800))
+                guard offerPending, TerminalPresence.visible == 0 else { return }
+                offerPending = false
+                showingPurchase = true
+            }
+        }
         .sheet(isPresented: $showingPurchase) {
             NavigationStack { PurchaseScreen(leading: .close) }
                 .preferredColorScheme(.dark)
@@ -301,6 +314,23 @@ struct HostListView: View {
         .accessibilityLabel(Text("app settings"))
     }
 
+    private var noticeOffer: some View {
+        VStack(alignment: .leading, spacing: Theme.Metric.grid * 3) {
+            Text("Get a notification when a computer needs you, even with Landline closed?")
+                .llProse()
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: Theme.Metric.grid * 2) {
+                Button("TURN ON") { Task { await AttentionNotices.set(true) } }
+                    .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
+                Button("NO THANKS") { Task { await AttentionNotices.set(false) } }
+                    .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
+            }
+        }
+        .padding(Theme.Metric.gutter)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { Hairline() }
+    }
+
     private var countsAnnotation: String {
         let total = store.hosts.count
         if total == 0 { return "SETUP" }
@@ -313,6 +343,13 @@ struct HostListView: View {
 
     private var index: some View {
         List {
+            // Offered when it is plainly useful: a machine is waiting right now.
+            if !noticesDecided, store.hosts.contains(where: { activity.count(for: $0) > 0 }) {
+                noticeOffer
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Theme.ground)
+            }
             ForEach(store.hosts) { host in
                 Button {
                     open(host)

@@ -33,6 +33,8 @@ struct SetupGuideView: View {
     @State private var finished = false
     @State private var tailscaleOn = false
     @State private var scanning = false
+    @State private var reminderAt = UserDefaults.standard.object(forKey: SetupReminder.atKey) as? Date
+    @State private var reminderRefused = false
 
     private var step: SetupStep { DemoSeed.setupStep ?? SetupStep(rawValue: stepIndex) ?? .welcome }
     private var normalized: String { SetupProbe.normalize(hostname) }
@@ -75,6 +77,7 @@ struct SetupGuideView: View {
         prose(freeOffer)
         Button("SET UP MY COMPUTER") { go(.phone) }
             .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
+        remindLater
         if let addManually {
             Button("ADD BY HAND", action: addManually)
                 .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
@@ -90,7 +93,7 @@ struct SetupGuideView: View {
         case 1: "Your next session is free. After that, connecting"
         default: "Your \(count == FreeSessions.allowance ? "first" : "next") \(count) sessions are free. After that, connecting"
         }
-        return "\(offer) needs the unlock: \(price). No subscription."
+        return "\(offer) needs the unlock: \(price). No subscription. A session is one sitting: open your computer's terminal, use it, leave. Coming back within 30 minutes is the same one."
     }
 
     @ViewBuilder private var phone: some View {
@@ -254,6 +257,30 @@ struct SetupGuideView: View {
         }
     }
 
+    /// For someone who is not at their computer: come back to this step later.
+    @ViewBuilder private var remindLater: some View {
+        if let booked = reminderAt, booked > .now {
+            MicroLabel("REMINDER SET FOR \(booked.formatted(date: .omitted, time: .shortened))"
+                       + (Calendar.current.isDateInToday(booked) ? "" : " TOMORROW"), color: Theme.accent)
+        } else if reminderRefused {
+            prose("Notifications are off for Landline in iOS Settings, so a reminder cannot arrive.", Theme.inkMuted)
+        } else {
+            Menu {
+                ForEach(SetupReminder.options(now: .now), id: \.label) { option in
+                    Button(option.label) {
+                        Task {
+                            reminderRefused = !(await SetupReminder.book(at: option.date, step: step.rawValue))
+                            reminderAt = UserDefaults.standard.object(forKey: SetupReminder.atKey) as? Date
+                        }
+                    }
+                }
+            } label: {
+                Text("NOT AT YOUR COMPUTER? REMIND ME")
+            }
+            .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
+        }
+    }
+
     private func navigation(next: String?, ready: Bool, action: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: Theme.Metric.grid * 4) {
             Hairline()
@@ -266,6 +293,7 @@ struct SetupGuideView: View {
                         .buttonStyle(InstrumentButtonStyle(emphasis: ready ? .primary : .secondary))
                 }
             }
+            remindLater
         }
         .padding(.top, Theme.Metric.grid * 2)
     }

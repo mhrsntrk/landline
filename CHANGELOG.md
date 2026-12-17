@@ -16,6 +16,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - iOS: setup is now four steps, one at a time, that check what they can: whether Tailscale is on
   here, and whether the computer answers. The step survives leaving the app.
 - iOS: a setup prompt to hand to a coding agent on the computer.
+- iOS: NOT AT YOUR COMPUTER? REMIND ME in the setup guide books one local reminder.
+- iOS: an optional notification when a machine needs you (daemon 0.5.0 attention), checked in the
+  background when iOS allows. Offered on the host list the first time a machine is waiting, and
+  in Settings. No push server: the phone asks your machines directly.
+- iOS: the purchase screen opens once after the session that leaves one free session, and once
+  after the last.
 - iOS 1.6: a PST key that pastes the clipboard in one tap, on the default key bar and in the
   catalog. Pastes go out as one bracketed chunk with any end marker inside the clipboard removed.
 - iOS 1.6: a RATE LANDLINE row in Settings that opens the App Store review sheet, and the

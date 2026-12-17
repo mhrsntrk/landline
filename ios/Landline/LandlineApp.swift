@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct LandlineApp: App {
+    @UIApplicationDelegateAdaptor(NoticeDelegate.self) private var noticeDelegate
     @State private var hostStore = HostStore()
     /// App-wide settings, alongside the host list. The key bar's layout is one
     /// arrangement for every machine, so it cannot live on a `Host`.
@@ -45,10 +46,33 @@ struct LandlineApp: App {
                     purchases.start()
                     await purchases.reload()
                 }
+                // The guide's reminder is for a setup that has not finished.
+                .onChange(of: hostStore.hosts.isEmpty, initial: true) { _, empty in
+                    if !empty { SetupReminder.cancel() }
+                }
                 .onChange(of: scenePhase) { _, phase in
+                    if phase == .background { AttentionNotices.scheduleNextCheck() }
+                    #if DEBUG
+                    // Stands in for iOS granting a background refresh, which a
+                    // simulator never does by itself:
+                    // `LANDLINE_DEMO_NOTICE_CHECK=<seconds>` runs the same check
+                    // that long after the app leaves the screen.
+                    if phase == .background,
+                       let delay = ProcessInfo.processInfo.environment["LANDLINE_DEMO_NOTICE_CHECK"].flatMap(Double.init) {
+                        let task = UIApplication.shared.beginBackgroundTask()
+                        Task {
+                            try? await Task.sleep(for: .seconds(delay))
+                            await AttentionNotices.check()
+                            UIApplication.shared.endBackgroundTask(task)
+                        }
+                    }
+                    #endif
                     guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
                     if phase == .active { Task { await purchases.refresh() } }
                 }
+        }
+        .backgroundTask(.appRefresh(AttentionNotices.taskID)) {
+            await AttentionNotices.check()
         }
     }
 }

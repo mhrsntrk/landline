@@ -25,7 +25,7 @@ App Store purchases separately, as described below.
 | Snippets you save | A file in the app's Documents folder | Only to the machine you type them into |
 | Files a machine sends you | A temporary file, deleted by the app after 24 hours | Never leaves the device |
 | How many free sessions were used, and when the last one ended | The iOS Keychain, this device only | No |
-| Small preferences: setup step, rating prompt state, trial reminder choice, which hosts need no unlock secret | The app's settings on the device | No |
+| Small preferences: setup step and reminder time, notification choice, waits already shown, rating prompt state, trial reminder choice, which hosts need no unlock secret | The app's settings on the device | No |
 
 The Documents folder is private to the app, but iOS includes it in your own
 iCloud or Finder backup of the device. Those backups are yours and Apple's to
@@ -55,6 +55,14 @@ The camera is used only while you scan the code your computer shows. Frames are
 read on the device and are never stored or sent. You can type the address instead.
 
 ## Notifications and the rating prompt
+
+If you turn on **Notify when a computer needs you**, iOS lets the app check your
+machines in the background now and then. It asks the same daemons the host list
+asks, over your tailnet, and shows a notification on the device when a program
+there is waiting. Nothing goes anywhere else. The app remembers which waits it
+has already shown, in its settings on the device.
+
+If you ask the setup guide to remind you, it books one local notification.
 
 If you started a free trial in an earlier version and allowed notifications, the
 app schedules reminders before it ends. They are scheduled on the device by iOS. There is no push server and
