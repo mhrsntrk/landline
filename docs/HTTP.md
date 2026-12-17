@@ -15,6 +15,9 @@ behind the same login allowlist and unlock secret.
 | `GET /v1/outbox` | Files the host has offered to the phone |
 | `GET /v1/outbox/{id}` | Fetch one |
 | `DELETE /v1/outbox/{id}` | Withdraw one |
+| `GET /v1/status` | How the machine is doing: uptime, load, free disk, sleep setting |
+| `GET /v1/edits` | Files `landlined edit` is waiting on |
+| `GET`, `PUT`, `DELETE /v1/edits/{id}` | Read one, save it, or cancel it |
 
 They are deliberately **not** part of the WebSocket protocol. Version 1 of that
 protocol is frozen and caps a frame at 1 MiB, and multiplexing a photo onto the
@@ -27,8 +30,10 @@ A file manager, an SFTP browser, and a sync tool are permanent non-goals
 (`docs/SCOPE.md`). Nothing here lists a directory, and no request anywhere names
 a path. The inbox takes bytes and answers with the path it chose. The outbox
 serves files by an id that a **local** process created by running
-`landlined send`, which is the only way a path ever enters it. That is the
-entire surface, and it is meant to stay that way.
+`landlined send`, which is the only way a path ever enters it. Edits work the
+same way: `landlined edit <file>`, run on the host, reads the file and writes it
+back itself, and the daemon only carries the text by an id that command
+created. That is the entire surface, and it is meant to stay that way.
 
 ## Endpoints
 
@@ -51,7 +56,7 @@ with no unlock configured.
   "token": "…64 hex chars…",
   "expires_in": 600,
   "max_bytes": 26214400,
-  "features": ["sessions", "outbox", "attention", "files"]
+  "features": ["sessions", "outbox", "attention", "status", "edit", "files"]
 }
 ```
 
@@ -167,6 +172,45 @@ phone saying "I have this now" is not the phone saying "delete your copy".
 
 Offers older than `upload_ttl_hours` are dropped, and at most 64 are kept. An
 outbox is a hand-off, not a folder.
+
+### `GET /v1/status`
+
+```json
+{ "uptime_secs": 360000, "load1": 0.42, "cores": 10,
+  "disk_free_bytes": 300000000000, "disk_total_bytes": 994662584320,
+  "sleep_minutes": 0 }
+```
+
+Every field may be `null`: a machine that cannot tell one still answers the rest.
+Disk is the volume holding the daemon's home folder. `sleep_minutes` is the idle
+time before the machine sleeps on mains power, `0` for never; macOS only for now.
+Nothing here is written or changed, and nothing is kept.
+
+### `GET /v1/edits`, `GET`, `PUT`, `DELETE /v1/edits/{id}`
+
+```json
+[ { "id": "…16 hex chars…", "name": "nginx.conf", "bytes": 2210,
+    "opened_at": 1757000000 } ]
+```
+
+An edit exists only while `landlined edit <file>` is running on the host. That
+command reads the file (UTF-8 text, at most 1 MiB), hands the text to the daemon
+over the owner-only admin socket, and blocks. The daemon keeps the text in memory
+and never touches the file.
+
+`GET /v1/edits/{id}` answers with the text, `text/plain; charset=utf-8`, exactly
+as read. `PUT` carries the whole new text, UTF-8, at most 1 MiB, and answers
+`204`; the waiting command then writes it: beside the file and renamed over it,
+keeping its permissions and owner, following a symlink rather than replacing it.
+If the file changed on the host in the meantime, the command leaves it alone,
+writes the phone's version beside it as `<name>.landline`, and says so. `DELETE`
+cancels and answers `204`. Unknown ids answer `404`, and a body that is not UTF-8
+answers `400`.
+
+The command exits 0 when saved and 1 when cancelled, so it works as `$EDITOR`.
+Interrupting it ends the edit. At most 16 wait at once. Served only where the
+admin socket exists, so not on Windows, and only then named `edit` in
+`features`.
 
 ## Configuration
 

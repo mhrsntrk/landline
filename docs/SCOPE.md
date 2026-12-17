@@ -17,7 +17,9 @@ Stated up front so they stay dead:
 
 - **No screen sharing or remote desktop.** Terminal forever. If you need a desktop, use Screen
   Sharing or RustDesk.
-- No file manager, no SFTP browser, no port forwarding UI.
+- No file manager, no SFTP browser, no port forwarding UI. `landlined edit <file>` opens one
+  file, named on the host, in a plain text editor on the phone; the phone never browses or
+  names a path.
 - No Android, no web client, no desktop client.
 - No hosted service, no accounts, no server you have to trust. There is no backend.
 - No multi-user or team features. One person, N machines.

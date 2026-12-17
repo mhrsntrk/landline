@@ -46,6 +46,9 @@ struct KeyBar: View {
     /// disables that key, for the same reasons.
     var paste: ((String) -> Void)?
 
+    /// Opens the search band. Nil disables that key.
+    var find: (() -> Void)?
+
     @Environment(\.displayScale) private var displayScale
 
     /// Keys look small; the touch target never is. 44pt is the floor in both
@@ -163,6 +166,8 @@ struct KeyBar: View {
             sheetKey(key, open: snippets)
         case .paste:
             PasteKeyCell(key: key, paste: paste)
+        case .find:
+            sheetKey(key, open: find)
         }
     }
 

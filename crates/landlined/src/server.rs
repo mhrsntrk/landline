@@ -61,6 +61,8 @@ pub struct AppState {
     /// Files a local process has offered to the phone. Always present: there
     /// is nothing to configure, and an empty outbox is the normal state.
     pub outbox: Outbox,
+    /// Files `landlined edit` is waiting on the phone for.
+    pub edits: crate::edit::Edits,
 }
 
 fn app_state(cfg: Config) -> AppState {
@@ -75,6 +77,7 @@ fn app_state(cfg: Config) -> AppState {
         tokens: TokenStore::new(),
         files,
         outbox: Outbox::new(),
+        edits: crate::edit::Edits::new(),
     }
 }
 
@@ -129,6 +132,15 @@ fn router(state: AppState) -> Router {
         .route(
             "/v1/outbox/{id}",
             get(api::outbox_get_handler).delete(api::outbox_delete_handler),
+        )
+        .route("/v1/status", get(crate::status::handler))
+        .route("/v1/edits", get(crate::edit::list_handler))
+        .route(
+            "/v1/edits/{id}",
+            get(crate::edit::get_handler)
+                .put(crate::edit::put_handler)
+                .delete(crate::edit::delete_handler)
+                .layer(DefaultBodyLimit::max(crate::edit::MAX_EDIT_BYTES + 1024)),
         );
     #[cfg(feature = "harness")]
     let router = router.route("/", get(harness_page));
@@ -163,8 +175,9 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     {
         let manager = state.manager.clone();
         let outbox = state.outbox.clone();
+        let edits = state.edits.clone();
         tokio::spawn(async move {
-            if let Err(err) = admin_listener(manager, outbox).await {
+            if let Err(err) = admin_listener(manager, outbox, edits).await {
                 tracing::error!(%err, "admin socket listener failed");
             }
         });
@@ -528,7 +541,11 @@ pub fn admin_socket_path() -> anyhow::Result<PathBuf> {
 /// Newline-delimited JSON over a unix socket, one request per connection:
 /// `{"op":"list"}` or `{"op":"kill","id":"<uuid>"}`.
 #[cfg(unix)]
-async fn admin_listener(manager: SessionManager, outbox: Outbox) -> anyhow::Result<()> {
+async fn admin_listener(
+    manager: SessionManager,
+    outbox: Outbox,
+    edits: crate::edit::Edits,
+) -> anyhow::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     let path = admin_socket_path()?;
@@ -552,8 +569,9 @@ async fn admin_listener(manager: SessionManager, outbox: Outbox) -> anyhow::Resu
         let (stream, _) = listener.accept().await?;
         let manager = manager.clone();
         let outbox = outbox.clone();
+        let edits = edits.clone();
         tokio::spawn(async move {
-            if let Err(err) = handle_admin(stream, manager, outbox).await {
+            if let Err(err) = handle_admin(stream, manager, outbox, edits).await {
                 tracing::debug!(%err, "admin connection failed");
             }
         });
@@ -565,18 +583,62 @@ async fn handle_admin(
     stream: tokio::net::UnixStream,
     manager: SessionManager,
     outbox: Outbox,
+    edits: crate::edit::Edits,
 ) -> anyhow::Result<()> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
     let (reader, mut writer) = stream.into_split();
+    let mut reader = tokio::io::BufReader::new(reader);
     let mut line = String::new();
-    tokio::io::BufReader::new(reader)
+    // An edit carries a whole file, JSON-escaped; nothing else comes close.
+    (&mut reader)
+        .take(8 * crate::edit::MAX_EDIT_BYTES as u64)
         .read_line(&mut line)
         .await?;
-    let response = admin_response(&manager, &outbox, line.trim());
+    let response = match edit_request(line.trim()) {
+        Some(Ok((name, text))) => match edits.open(&name, text) {
+            Ok((id, answer)) => {
+                // Held open until the phone answers. The command closing its
+                // end (Ctrl-C) reads as end of file here, and ends the edit.
+                let mut probe = [0u8; 1];
+                tokio::select! {
+                    outcome = answer => match outcome {
+                        Ok(crate::edit::Outcome::Saved(text)) => serde_json::json!({ "saved": text }).to_string(),
+                        _ => r#"{"cancelled":true}"#.to_string(),
+                    },
+                    _ = reader.read(&mut probe) => {
+                        edits.abandon(&id);
+                        return Ok(());
+                    }
+                }
+            }
+            Err(message) => serde_json::json!({ "error": message }).to_string(),
+        },
+        Some(Err(message)) => serde_json::json!({ "error": message }).to_string(),
+        None => admin_response(&manager, &outbox, line.trim()),
+    };
     writer.write_all(response.as_bytes()).await?;
     writer.write_all(b"\n").await?;
     Ok(())
+}
+
+/// `{"op":"edit","name":..,"text":..}`, or None for any other op.
+#[cfg(unix)]
+fn edit_request(line: &str) -> Option<Result<(String, String), &'static str>> {
+    #[derive(serde::Deserialize)]
+    struct EditReq {
+        op: String,
+        name: Option<String>,
+        text: Option<String>,
+    }
+    let req: EditReq = serde_json::from_str(line).ok()?;
+    if req.op != "edit" {
+        return None;
+    }
+    Some(match (req.name, req.text) {
+        (Some(name), Some(text)) => Ok((name, text)),
+        _ => Err("edit requires a name and the text"),
+    })
 }
 
 #[cfg(unix)]

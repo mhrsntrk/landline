@@ -8,6 +8,7 @@ mod attention;
 mod auth;
 mod config;
 mod doctor;
+mod edit;
 mod files;
 mod install;
 mod pair;
@@ -17,6 +18,7 @@ mod ring;
 mod server;
 mod session;
 mod setup;
+mod status;
 mod tailscale;
 
 use anyhow::{Context, Result};
@@ -59,6 +61,15 @@ enum Cmd {
     /// never deletes the file.
     Send {
         /// File to offer
+        path: String,
+    },
+    /// Edit one text file on the phone, then save it back here
+    ///
+    /// Blocks until the phone saves or cancels. Exits 1 when cancelled, so it
+    /// works as $EDITOR. Works under sudo: this command writes the file, the
+    /// daemon only carries the text. UTF-8, up to 1 MiB.
+    Edit {
+        /// File to edit; created on save if it does not exist
         path: String,
     },
     /// Allow a tailnet login to connect (defaults to this machine's owner)
@@ -108,17 +119,15 @@ fn main() -> Result<()> {
         }
         Cmd::Qr => doctor::qr(),
         Cmd::Sessions { cmd } => {
-            let cfg = config::Config::load()?;
             let op = match cmd {
                 SessionsCmd::List => r#"{"op":"list"}"#.to_string(),
                 SessionsCmd::Kill { id } => format!(r#"{{"op":"kill","id":"{id}"}}"#),
             };
-            let resp = admin_request(&cfg, &op)?;
+            let resp = admin_request(&op)?;
             println!("{resp}");
             Ok(())
         }
         Cmd::Send { path } => {
-            let cfg = config::Config::load()?;
             // Absolute here rather than in the daemon: a relative path means
             // "relative to the shell that typed it", and the daemon's working
             // directory under launchd or systemd is `/`.
@@ -129,7 +138,7 @@ fn main() -> Result<()> {
                 "path": absolute.to_string_lossy(),
             })
             .to_string();
-            let resp = admin_request(&cfg, &op)?;
+            let resp = admin_request(&op)?;
             let parsed: serde_json::Value = serde_json::from_str(&resp)
                 .with_context(|| format!("unexpected daemon response: {resp}"))?;
             if let Some(message) = parsed.get("error").and_then(|e| e.as_str()) {
@@ -142,6 +151,7 @@ fn main() -> Result<()> {
             println!("offered {name}; open Landline on your phone to fetch it");
             Ok(())
         }
+        Cmd::Edit { path } => edit::run(&path),
         Cmd::ConfigPath => {
             println!("{}", config::config_path()?.display());
             Ok(())
@@ -152,9 +162,9 @@ fn main() -> Result<()> {
 
 /// One-line JSON request/response over the daemon's admin unix socket.
 #[cfg(unix)]
-fn admin_request(_cfg: &config::Config, op: &str) -> Result<String> {
+pub(crate) fn admin_request(op: &str) -> Result<String> {
     use std::io::{BufRead, BufReader, Write};
-    let path = server::admin_socket_path()?;
+    let path = admin_socket_for_caller()?;
     let mut stream = std::os::unix::net::UnixStream::connect(&path).map_err(|e| {
         anyhow::anyhow!(
             "cannot reach daemon at {} ({e}); is `landlined serve` running?",
@@ -168,8 +178,33 @@ fn admin_request(_cfg: &config::Config, op: &str) -> Result<String> {
     Ok(line.trim_end().to_string())
 }
 
+/// The daemon's socket, also from under `sudo`: where sudo resets `HOME` (Linux),
+/// the config directory resolves to root's, and the daemon is not there.
+#[cfg(unix)]
+fn admin_socket_for_caller() -> Result<std::path::PathBuf> {
+    let own = server::admin_socket_path()?;
+    if own.exists() {
+        return Ok(own);
+    }
+    if let Ok(user) = std::env::var("SUDO_USER") {
+        if !user.is_empty() && !user.contains('/') {
+            let candidate = if cfg!(target_os = "macos") {
+                std::path::PathBuf::from(format!(
+                    "/Users/{user}/Library/Application Support/landline/admin.sock"
+                ))
+            } else {
+                std::path::PathBuf::from(format!("/home/{user}/.config/landline/admin.sock"))
+            };
+            if candidate.exists() {
+                return Ok(candidate);
+            }
+        }
+    }
+    Ok(own)
+}
+
 #[cfg(windows)]
-fn admin_request(_cfg: &config::Config, _op: &str) -> Result<String> {
+pub(crate) fn admin_request(_op: &str) -> Result<String> {
     anyhow::bail!("`sessions` and `send` need the admin socket, which is not on Windows yet")
 }
 

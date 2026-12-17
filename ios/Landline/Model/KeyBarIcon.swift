@@ -101,4 +101,7 @@ struct KeyBarIcon: Identifiable, Hashable {
 
     /// So does the snippet key, for the same reason.
     static let snippetDefault = KeyBarIcon(0xF0EA, "paste").scalar
+
+    /// And the find key, which opens the search band.
+    static let findDefault = KeyBarIcon(0xF002, "search").scalar
 }

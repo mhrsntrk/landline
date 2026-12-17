@@ -470,6 +470,7 @@ struct KeyBarCatalogView: View {
         case .attachFile: return "SENDS A FILE"
         case .insertSnippet: return "TYPES A SNIPPET"
         case .paste: return "PASTES THE CLIPBOARD"
+        case .find: return "SEARCHES THE OUTPUT"
         }
     }
 }

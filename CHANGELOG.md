@@ -16,6 +16,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   last answered.
 - iOS: long-press the app icon for your four most recently used machines, and an optional OPEN
   LAST COMPUTER AT LAUNCH setting. Both go through Face ID and the purchase check like a tap.
+- `landlined edit <file>` and an editor on the phone: one text file, opened from the host, saved
+  back by the command itself (so `sudo` works), with a conflict check, permissions and symlinks
+  kept, and exit 1 on cancel for use as `$EDITOR`. New endpoints under `/v1/edits`, feature `edit`.
+- iOS: tap on the command line to move the cursor there (arrow keys, cursor row only, never in a
+  full-screen program unless the session is tmux, never while a program has the mouse).
+- iOS: FIND key and ⌘F search what the screen has received; under tmux, IN TMUX searches tmux's
+  whole history with its own copy mode.
 - Daemon: `doctor` and `install.sh` end with a QR code of this machine's address, and
   `landlined qr` shows it on its own. The code carries a name and grants nothing.
 - iOS: scan that code from the app, or with the Camera app. A link from outside the app is asked

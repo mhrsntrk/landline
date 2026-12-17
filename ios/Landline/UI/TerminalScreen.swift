@@ -42,6 +42,10 @@ struct TerminalScreen: View {
     /// Time this screen has spent with a live shell, for `RatingPrompt`.
     @State private var liveSince: Date?
     @State private var liveTotal: TimeInterval = 0
+    @State private var finding = false
+    @State private var findTerm = ""
+    @State private var findResult: (index: Int, total: Int)?
+    @FocusState private var findFocused: Bool
     /// Let in on a free session. Dropped when the app comes back from the
     /// background with none left.
     @State private var admitted = false
@@ -127,6 +131,13 @@ struct TerminalScreen: View {
     /// person at a keyboard, so the moment worth checking is the moment you
     /// look at the phone.
     @State private var offers: [HostOffer] = []
+    /// Files `landlined edit` is waiting on, and the one open in the editor.
+    @State private var edits: [HostEdit] = []
+    @State private var editing: HostEdit?
+    /// Edits already seen by this screen; nil until the first answer, so one
+    /// that was waiting before the screen opened gets a band, not a surprise.
+    @State private var seenEditIDs: Set<String>?
+    @State private var editNudge: Task<Void, Never>?
     @State private var openedOffer: URL?
     @State private var fetchingOffer = false
 
@@ -169,7 +180,8 @@ struct TerminalScreen: View {
                        // something to type the path into.
                        attach: isLive ? { attachSourceShowing = true } : nil,
                        snippets: isLive ? { snippetsShowing = true } : nil,
-                       paste: isLive ? { text in paste(text: text) } : nil)
+                       paste: isLive ? { text in paste(text: text) } : nil,
+                       find: { openFind() })
             }
         }
         .background(Theme.ground)
@@ -253,6 +265,7 @@ struct TerminalScreen: View {
                 break
             }
         }
+        .fullScreenCover(item: $editing) { edit in editor(for: edit) }
         .task(id: perfLoggingEnabled) { await perfLoggingLoop() }
         // Polled while the session is live, not only on attach. The moment a
         // file is offered is the moment someone runs `landlined send` at the
@@ -471,11 +484,81 @@ struct TerminalScreen: View {
 
             RegistrationMarks(progress: marksProgress)
 
-            stateBand
+            if finding { findBand } else { stateBand }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: palette.background))
         .clipped()
+    }
+
+    // MARK: - Find
+
+    private func openFind() {
+        finding = true
+        findFocused = true
+    }
+
+    private func closeFind() {
+        finding = false
+        findResult = nil
+        controller.endFind()
+        controller.focus()
+    }
+
+    private func runFind(forward: Bool) {
+        findResult = controller.find(findTerm, forward: forward)
+    }
+
+    /// tmux keeps the history, so the phone holds one screen of it there.
+    private var tmuxSearch: [UInt8]? {
+        guard isLive, let leader = leaderByte else { return nil }
+        return liveHost.startCommand.contains("tmux") ? TmuxSearch.keys(for: findTerm, leader: leader) : nil
+    }
+
+    private var findBand: some View {
+        band {
+            VStack(alignment: .leading, spacing: Theme.Metric.grid * 2) {
+                HStack(spacing: Theme.Metric.grid * 2) {
+                    TextField("", text: $findTerm, prompt: Text("Find in the output").foregroundColor(Theme.inkMuted))
+                        .llValue(Theme.inkBright)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .focused($findFocused)
+                        .onSubmit { runFind(forward: false) }
+                        .onChange(of: findTerm) { _, _ in findResult = nil }
+                        .accessibilityLabel(Text("find in the output"))
+                    if let findResult {
+                        MicroLabel(findResult.total == 0 ? "NONE" : "\(findResult.index)/\(findResult.total)")
+                            .llMeasuredColumn()
+                    }
+                }
+                HStack(spacing: Theme.Metric.grid * 2) {
+                    Button("OLDER") { runFind(forward: false) }
+                        .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
+                        .disabled(findTerm.isEmpty)
+                    Button("NEWER") { runFind(forward: true) }
+                        .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
+                        .disabled(findTerm.isEmpty)
+                    if let keys = tmuxSearch {
+                        Button("IN TMUX") {
+                            closeFind()
+                            sendPasted(keys)
+                        }
+                        .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
+                        .accessibilityHint(Text("searches the whole tmux history"))
+                    }
+                    Spacer(minLength: 0)
+                    Button("DONE") { closeFind() }
+                        .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
+                }
+                Text(tmuxSearch == nil
+                     ? "Searches what this screen has received since it opened."
+                     : "Searches what this screen has received. In tmux, IN TMUX searches its whole history.")
+                    .llProse(Theme.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     // MARK: - State bands
@@ -519,6 +602,7 @@ struct TerminalScreen: View {
             band { unlockContent }
         case .live:
             VStack(spacing: 0) {
+                editBand
                 offerBand
                 uploadBand
             }
@@ -819,6 +903,78 @@ struct TerminalScreen: View {
         // a daemon too old to know the endpoint must not put an error band over
         // a working session.
         offers = (try? await api.outbox(on: target, secret: secret)) ?? []
+        await refreshEdits()
+    }
+
+    @MainActor
+    private func refreshEdits() async {
+        let target = liveHost
+        let secret = connection.unlockedSecret ?? Keychain.unlockSecret(hostID: target.id) ?? ""
+        let found = (try? await api.edits(on: target, secret: secret)) ?? []
+        edits = found
+        let ids = Set(found.map(\.id))
+        // A new one while you are looking at the session is one you just
+        // asked for, by running `landlined edit`: open it.
+        if let seen = seenEditIDs, editing == nil, let fresh = found.first(where: { !seen.contains($0.id) }) {
+            editing = fresh
+        }
+        seenEditIDs = (seenEditIDs ?? []).union(ids)
+    }
+
+    /// Return was pressed: a command may have just asked for the editor, so
+    /// look sooner than the next poll.
+    private func nudgeEdits() {
+        editNudge?.cancel()
+        editNudge = Task { @MainActor in
+            for delay in [1.0, 3.0] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, isLive, editing == nil else { return }
+                await refreshEdits()
+            }
+        }
+    }
+
+    /// A file waiting to be edited that is not open, with the way in.
+    @ViewBuilder
+    private var editBand: some View {
+        if editing == nil, let edit = edits.first {
+            band {
+                HStack(spacing: Theme.Metric.grid * 3) {
+                    MicroLabel("EDIT", color: Theme.ok)
+                    Text(edit.name)
+                        .llValue(Theme.inkBright)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    Button("OPEN") { editing = edit }
+                        .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
+                    Button("CANCEL") { Task { await cancelEdit(edit) } }
+                        .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func cancelEdit(_ edit: HostEdit) async {
+        let target = liveHost
+        let secret = connection.unlockedSecret ?? Keychain.unlockSecret(hostID: target.id) ?? ""
+        try? await api.cancelEdit(id: edit.id, on: target, secret: secret)
+        edits.removeAll { $0.id == edit.id }
+    }
+
+    private func editor(for edit: HostEdit) -> some View {
+        let target = liveHost
+        let secret = connection.unlockedSecret ?? Keychain.unlockSecret(hostID: target.id) ?? ""
+        let api = api
+        return FileEditorView(
+            edit: edit,
+            load: { try await api.editText(id: edit.id, on: target, secret: secret) },
+            save: { text in
+                try await api.saveEdit(id: edit.id, text: text, on: target, secret: secret)
+                await MainActor.run { edits.removeAll { $0.id == edit.id } }
+            },
+            cancel: { await cancelEdit(edit) })
     }
 
     @MainActor
@@ -1017,6 +1173,8 @@ struct TerminalScreen: View {
         }
         controller.onSend = { data in sendUserInput(data) }
         controller.onPaste = { pasteClipboard() }
+        controller.onFind = { openFind() }
+        controller.tapMovesInTmux = liveHost.startCommand.contains("tmux")
         controller.onResize = { newCols, newRows in
             cols = newCols
             rows = newRows
@@ -1114,6 +1272,13 @@ struct TerminalScreen: View {
                 withAnimation(Theme.Motion.attach) { marksProgress = 1 }
             }
             demoAttachIfAsked()
+            #if DEBUG
+            // Debug hook: open the find band once attached. A simulator's
+            // synthesized ⌘F does not survive a non-US keyboard layout.
+            if ProcessInfo.processInfo.environment["LANDLINE_DEMO_FIND"] == "1", !finding {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { openFind() }
+            }
+            #endif
             // Debug screenshot hook, the same idiom as `DemoSeed`: arm the
             // leader a moment *after* the attach settles. Arming in
             // `wireUpAndConnect` is not enough against a live session, for two
@@ -1214,6 +1379,7 @@ struct TerminalScreen: View {
         }
         guard !out.isEmpty else { return }
         connection.send(.stdin(Data(out)))
+        if out.contains(0x0d) { nudgeEdits() }
     }
 
     // MARK: - Measurement

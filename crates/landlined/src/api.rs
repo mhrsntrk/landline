@@ -127,7 +127,11 @@ pub async fn token_handler(
         UnlockOutcome::Unlocked => {
             let token = state.tokens.issue(&login);
             tracing::info!(%login, "issued api token");
-            let mut features = vec!["sessions", "outbox", "attention"];
+            let mut features = vec!["sessions", "outbox", "attention", "status"];
+            // Only the admin socket can open an edit, and Windows has none.
+            if cfg!(unix) {
+                features.push("edit");
+            }
             if state.files.is_some() {
                 features.push("files");
             }

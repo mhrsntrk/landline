@@ -35,6 +35,8 @@ enum KeyBarAction: Hashable {
     /// Pastes the clipboard. Not a fixed sequence, because the bytes are
     /// whatever was copied, and not a sheet either: it sends on the press.
     case paste
+    /// Opens the search band over the terminal.
+    case find
 
     /// A key whose bytes are fixed. Most of the catalog is this, and writing it
     /// out is what keeps those entries readable as the byte strings they are.
@@ -45,7 +47,7 @@ enum KeyBarAction: Hashable {
     var isLatch: Bool {
         switch self {
         case .latchCtrl, .latchAlt, .latchLeader: return true
-        case .send, .attachFile, .insertSnippet, .paste: return false
+        case .send, .attachFile, .insertSnippet, .paste, .find: return false
         }
     }
 }
@@ -127,6 +129,7 @@ enum KeyBarCatalog {
             // view that also scrolls and selects. This is the one-tap way in.
             .init(id: "clipboard.paste", label: "PST", name: "paste from the clipboard",
                   action: .paste),
+            .init(id: "screen.find", label: "FIND", name: "search the output", action: .find, defaultIcon: KeyBarIcon.findDefault),
         ]),
         // Answering a coding agent from a phone: pick option 1 to 3 of its
         // menu, confirm, cycle its mode, or stop it. Esc and ^C live in their
@@ -502,6 +505,7 @@ extension KeyBarKey {
         case .attachFile: return "SENDS A FILE"
         case .insertSnippet: return "TYPES A SNIPPET"
         case .paste: return "PASTES THE CLIPBOARD"
+        case .find: return "SEARCHES THE OUTPUT"
         case .none: return "UNRESOLVED"
         }
     }

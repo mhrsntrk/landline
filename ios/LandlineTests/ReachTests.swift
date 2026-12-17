@@ -42,3 +42,24 @@ final class ReachTests: XCTestCase {
         XCTAssertNil(QuickActions.lastOpened([Host(name: "x", hostname: "x.t.ts.net")], defaults: defaults))
     }
 }
+
+final class HostStatusTests: XCTestCase {
+    func testSummaryReadsAsMeasuredFacts() {
+        let status = HostStatus(uptimeSecs: 4 * 86_400 + 5, load1: 0.42, cores: 10,
+                                diskFreeBytes: 280_000_000_000, diskTotalBytes: 994_000_000_000, sleepMinutes: 0)
+        XCTAssertEqual(status.summary, "UP 4D / LOAD 0.4 OF 10 / 280 GB FREE")
+        XCTAssertFalse(status.diskLow)
+        XCTAssertTrue(HostStatus(diskFreeBytes: 9, diskTotalBytes: 100).diskLow)
+        XCTAssertNil(HostStatus().summary)
+        XCTAssertEqual(HostStatus.duration(59), "1M")
+        XCTAssertEqual(HostStatus.duration(7_200), "2H")
+    }
+
+    func testDecodesWithMissingFields() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let status = try decoder.decode(HostStatus.self, from: Data(#"{"uptime_secs":60,"load1":null,"cores":4,"disk_free_bytes":1,"disk_total_bytes":2,"sleep_minutes":null}"#.utf8))
+        XCTAssertEqual(status.uptimeSecs, 60)
+        XCTAssertNil(status.sleepMinutes)
+    }
+}

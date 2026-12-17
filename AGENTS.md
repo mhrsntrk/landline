@@ -8,14 +8,14 @@ Also read as `CLAUDE.md`; the file is symlinked so both conventions find it.
 ## Commands
 
 ```sh
-cargo test --workspace                                   # 136 tests
+cargo test --workspace                                   # 140 tests
 cargo clippy --workspace --all-targets -- -D warnings     # must be silent
 cargo fmt --all
 
 cd ios && xcodegen generate                               # the .xcodeproj is generated, never edited
 xcodebuild -project Landline.xcodeproj -scheme Landline \
   -destination 'generic/platform=iOS Simulator' \
-  -skipPackagePluginValidation build                      # 356 tests via `test`
+  -skipPackagePluginValidation build                      # 363 tests via `test`
 ```
 
 `-skipPackagePluginValidation` is required: SwiftTerm ships a build-tool plugin
@@ -95,7 +95,9 @@ any kind.
 
 The file inbox (`docs/HTTP.md`) is not an exception to that second one and must
 not grow into it: one file, phone to host, one path handed back. No read
-endpoint, no directory listing, no caller-chosen destination.
+endpoint, no directory listing, no caller-chosen destination. The same holds for
+`landlined edit`: the command on the host names the file, the phone only ever
+sees an id and the text.
 
 ## Setting the daemon up for a user
 

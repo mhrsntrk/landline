@@ -73,6 +73,11 @@ After a few sessions the app may ask iOS to show Apple's standard rating prompt.
 Whether it appears, and what you choose, is handled by Apple. The app only keeps
 a local note that it has asked.
 
+When you run `landlined edit` on one of your machines, the file's text comes to
+the app over the same connection and lives only in the editor's memory. Saving
+sends it back to that machine; closing the editor drops it. Nothing is stored on
+the device.
+
 ## Shortcuts and Siri
 
 The names of your hosts are offered to the Shortcuts app and Siri so you can
