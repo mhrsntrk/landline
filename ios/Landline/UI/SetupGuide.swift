@@ -1,14 +1,20 @@
 import SwiftUI
 
-// First run, as a guide that finishes itself.
+// First run, one step at a time.
 //
-// Two steps: one command on the computer, then the machine's name here. Once a
-// name is typed the guide keeps asking that machine whether Landline answers,
-// and the moment the daemon does, the host is saved and opened. Nobody has to
-// find + HOST, and nobody has to guess whether the setup worked.
-//
-// The phone cannot list tailnet peers, so the name is the one thing the user
-// has to bring back from the computer. `landlined doctor` prints it.
+// Each step asks for one thing and says how to tell that it worked. The app
+// checks what it can by itself: whether Tailscale is on here, and whether the
+// computer answers. The step and the address are stored, because the user
+// leaves for minutes at a time and iOS may end the app while they are away.
+
+enum SetupStep: Int, CaseIterable {
+    case welcome, phone, computer, install, connect
+
+    static let key = "setup.step"
+    static let addressKey = "setup.address"
+    /// The welcome is not a step anyone has to do.
+    static var count: Int { allCases.count - 1 }
+}
 
 struct SetupGuideView: View {
     /// Called once, with a host the daemon has answered for.
@@ -16,70 +22,158 @@ struct SetupGuideView: View {
     /// The manual path, for anything the guide does not cover.
     var addManually: (() -> Void)?
 
+    private enum Method: String { case agent, terminal }
+
     @Environment(\.scenePhase) private var scenePhase
-    @State private var hostname = ""
+    @Environment(Purchases.self) private var purchases
+    @AppStorage(SetupStep.key) private var stepIndex = 0
+    @AppStorage(SetupStep.addressKey) private var hostname = ""
+    @AppStorage("setup.method") private var method: Method = .agent
     @State private var state: SetupProbe.State = .idle
     @State private var finished = false
+    @State private var tailscaleOn = false
+    @State private var scanning = false
 
+    private var step: SetupStep { DemoSeed.setupStep ?? SetupStep(rawValue: stepIndex) ?? .welcome }
     private var normalized: String { SetupProbe.normalize(hostname) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Hairline()
-            step("01", title: "ON YOUR COMPUTER") {
-                proseText("Tailscale on, signed in to the same tailnet as this device. Then paste this one line into a terminal:")
-                    .llProse()
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(alignment: .firstTextBaseline, spacing: Theme.Metric.grid * 2) {
-                    Text(HostSetup.oneLine)
-                        .llValue(Theme.inkBright)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: Theme.Metric.grid)
-                    CopyButton(text: HostSetup.oneLine)
-                }
-                // The instructions are read here and typed there. One share
-                // puts the whole setup on the computer: AirDrop, Messages or
-                // Mail, then paste.
-                ShareLink(item: HostSetup.shareText,
-                          subject: Text("Landline setup"),
-                          message: Text("Run this on the computer you want to reach.")) {
-                    Text("SEND SETUP LINK TO MY COMPUTER")
-                }
-                .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
-                proseText("No Homebrew, Linux or Windows: the shared setup has the other ways in.")
-                    .llProse(Theme.inkMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Hairline()
-            step("02", title: "THE MACHINE'S NAME") {
-                proseText("Type the name from the `app url` line that `landlined doctor` printed.")
-                    .llProse()
-                    .fixedSize(horizontal: false, vertical: true)
-                TextField("", text: $hostname,
-                          prompt: Text(Host.tailnetExample).foregroundColor(Theme.inkMuted))
-                    .llValue(Theme.inkBright)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                    .submitLabel(.done)
-                    .padding(.vertical, Theme.Metric.grid * 2)
-                    .overlay(alignment: .bottom) { Hairline() }
-                    .accessibilityLabel(Text("machine name"))
-                status
-            }
-            Hairline()
-            if let addManually {
-                Button("+ ADD HOST MANUALLY", action: addManually)
-                    .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
-                    .padding(.vertical, Theme.Metric.grid * 4)
+        VStack(alignment: .leading, spacing: Theme.Metric.grid * 5) {
+            if step != .welcome { progress }
+            switch step {
+            case .welcome: welcome
+            case .phone: phone
+            case .computer: computer
+            case .install: install
+            case .connect: connect
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(Theme.Motion.state, value: stepIndex)
         // Re-asked on every keystroke (debounced by the loop's first sleep)
         // and whenever the app comes back to the front, which is the moment
         // the user returns from the computer.
-        .task(id: "\(normalized)|\(scenePhase != .background)") { await watch() }
-        .onAppear { if hostname.isEmpty, let seeded = DemoSeed.setupHostname { hostname = seeded } }
+        .task(id: "\(step)|\(normalized)|\(scenePhase != .background)") {
+            if step == .connect { await watch() }
+        }
+        .task(id: scenePhase) {
+            while !Task.isCancelled, scenePhase != .background {
+                tailscaleOn = DemoSeed.tailscaleOn ?? TailscaleStatus.isOn()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        .onAppear { if let seeded = DemoSeed.setupHostname { hostname = seeded } }
+        .sheet(isPresented: $scanning) { CodeScannerSheet { hostname = $0 } }
+    }
+
+    // MARK: Steps
+
+    @ViewBuilder private var welcome: some View {
+        title("Your computer's terminal, right here.")
+        prose("Use the terminal on your Mac, Linux or Windows computer from this device. Setup is four short steps, and you only do it once.")
+        prose("You need your computer, switched on and in front of you.")
+        prose(freeOffer)
+        Button("SET UP MY COMPUTER") { go(.phone) }
+            .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
+        if let addManually {
+            Button("ADD BY HAND", action: addManually)
+                .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
+        }
+    }
+
+    private var freeOffer: String {
+        let count = purchases.free.remaining
+        let price = purchases.unlockProduct.map { "\($0.displayPrice) once" } ?? "one payment"
+        if purchases.access.status() == .unlocked { return "Landline is unlocked on this Apple Account." }
+        let offer = switch count {
+        case 0: "Your free sessions are used. Connecting"
+        case 1: "Your next session is free. After that, connecting"
+        default: "Your \(count == FreeSessions.allowance ? "first" : "next") \(count) sessions are free. After that, connecting"
+        }
+        return "\(offer) needs the unlock: \(price). No subscription."
+    }
+
+    @ViewBuilder private var phone: some View {
+        title("Turn on Tailscale here.")
+        prose("Tailscale is a free app that connects your own devices privately. Landline uses it to reach your computer.")
+        if tailscaleOn {
+            mark(.connected, "TAILSCALE IS ON", Theme.ok)
+        } else {
+            mark(.offline, "TAILSCALE IS OFF ON THIS DEVICE", Theme.inkMuted)
+            Link(destination: HostSetup.tailscaleURL) { Text("GET TAILSCALE") }
+                .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
+            prose("Have it already? Open it, sign in and switch it on. Then come back. This screen notices by itself.")
+        }
+        // Never a wall: a check that is wrong must not stop anyone.
+        navigation(next: tailscaleOn ? "NEXT" : "SKIP THIS CHECK", ready: tailscaleOn) { go(.computer) }
+    }
+
+    @ViewBuilder private var computer: some View {
+        title("Turn it on, on your computer too.")
+        prose("On your computer, open this page and install Tailscale:")
+        Text("tailscale.com/download").llValueStrong().textSelection(.enabled)
+            .accessibilityLabel(Text("tailscale dot com slash download"))
+        prose("Sign in with the same account you use on this device.")
+        ShareLink(item: URL(string: "https://tailscale.com/download")!) { Text("SEND THE LINK") }
+            .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
+        navigation(next: "DONE, IT'S ON", ready: true) { go(.install) }
+    }
+
+    @ViewBuilder private var install: some View {
+        title("Install Landline on your computer.")
+        prose("Pick one. Both end with a code to scan or an address to type.")
+        HStack(spacing: Theme.Metric.grid * 2) {
+            choice("MY AI AGENT", .agent)
+            choice("I'LL DO IT", .terminal)
+        }
+        switch method {
+        case .agent:
+            prose("Give this prompt to Claude Code, Codex or another coding agent on your computer. It installs Landline, checks it, and asks before anything that needs your password.")
+            handOver(HostSetup.agentPrompt, copy: "COPY THE PROMPT", subject: "Landline setup prompt")
+        case .terminal:
+            prose("Open a terminal on your Mac or Linux computer, paste this line and press return:")
+            Text(HostSetup.installScript)
+                .llValue(Theme.inkBright)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            handOver(HostSetup.shareText, copy: "COPY THE LINE", copied: HostSetup.installScript, subject: "Landline setup")
+            prose("On Windows? Send it. Those steps are included.", Theme.inkMuted)
+        }
+        prose("On a Mac with the same Apple Account, copy here and paste there.", Theme.inkMuted)
+        navigation(next: "IT FINISHED", ready: true) { go(.connect) }
+    }
+
+    @ViewBuilder private var connect: some View {
+        title("Scan the code.")
+        prose("Your computer now shows its address, and a square code for it.")
+        Button("SCAN THE CODE") { scanning = true }
+            .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
+        prose("Or type the address:")
+        TextField("", text: $hostname,
+                  prompt: Text(Host.tailnetExample).foregroundColor(Theme.inkMuted))
+            .llValue(Theme.inkBright)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .keyboardType(.URL)
+            .submitLabel(.done)
+            .padding(.vertical, Theme.Metric.grid * 2)
+            .overlay(alignment: .bottom) { Hairline() }
+            .accessibilityLabel(Text("computer address"))
+        status
+        if needsHelp {
+            Hairline()
+            prose("No code or address? Run this on your computer. It shows them, or the one thing to fix:")
+            command("landlined doctor")
+        }
+        navigation(next: nil, ready: false) {}
+    }
+
+    /// Shown while nothing has answered, which is exactly when someone is stuck.
+    private var needsHelp: Bool {
+        switch state {
+        case .idle, .waiting: true
+        case .notAllowed, .found: false
+        }
     }
 
     @ViewBuilder
@@ -88,47 +182,92 @@ struct SetupGuideView: View {
         case .idle:
             EmptyView()
         case .waiting(let note):
-            HStack(alignment: .top, spacing: Theme.Metric.grid * 2) {
+            VStack(alignment: .leading, spacing: Theme.Metric.grid * 2) {
                 // A filled `warn` square is this world's "checking": no rings.
-                StatusSquare(level: .connecting).padding(.top, 3)
-                VStack(alignment: .leading, spacing: Theme.Metric.grid) {
-                    MicroLabel("WAITING FOR YOUR MACHINE", color: Theme.accent)
-                    proseText(note).llProse().fixedSize(horizontal: false, vertical: true)
-                }
+                mark(.connecting, "LOOKING FOR YOUR COMPUTER", Theme.accent)
+                prose(tailscaleOn ? note : "Tailscale looks off on this device. Open it and switch it on.")
             }
         case .notAllowed:
             VStack(alignment: .leading, spacing: Theme.Metric.grid * 2) {
-                HStack(spacing: Theme.Metric.grid * 2) {
-                    StatusSquare(level: .failed)
-                    MicroLabel("FOUND, BUT NOT ALLOWED YET", color: Theme.warn)
-                }
-                proseText("The daemon answered and does not know this tailnet login. Run this on the computer, then come back:")
-                    .llProse()
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(alignment: .firstTextBaseline) {
-                    Text("landlined allow").llValue(Theme.inkBright).textSelection(.enabled)
-                    Spacer(minLength: Theme.Metric.grid)
-                    CopyButton(text: "landlined allow")
-                }
+                mark(.failed, "FOUND. ONE STEP LEFT", Theme.warn)
+                prose("Your computer does not know this Tailscale account yet. Run this on it:")
+                command("landlined allow")
             }
         case .found:
-            HStack(spacing: Theme.Metric.grid * 2) {
-                StatusSquare(level: .connected)
-                MicroLabel("FOUND. OPENING THE TERMINAL", color: Theme.ok)
-            }
+            mark(.connected, "FOUND. OPENING IT", Theme.ok)
         }
     }
 
-    private func step<Content: View>(_ label: String, title: String,
-                                     @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Metric.grid * 3) {
-            HStack(spacing: Theme.Metric.grid * 2) {
-                MicroLabel(label, color: Theme.accent).llMeasuredColumn()
-                MicroLabel(title)
+    // MARK: Pieces
+
+    private func go(_ next: SetupStep) { stepIndex = next.rawValue }
+
+    private var progress: some View {
+        VStack(alignment: .leading, spacing: Theme.Metric.grid * 2) {
+            MicroLabel("STEP \(step.rawValue) OF \(SetupStep.count)", color: Theme.accent)
+            HStack(spacing: Theme.Metric.grid) {
+                ForEach(1...SetupStep.count, id: \.self) { index in
+                    Rectangle()
+                        .fill(index <= step.rawValue ? Theme.accent : Theme.rule)
+                        .frame(height: 2)
+                }
             }
-            content()
+            .accessibilityHidden(true)
         }
-        .padding(.vertical, Theme.Metric.grid * 4)
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text).llTitle().fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func prose(_ text: String, _ color: Color = Theme.ink) -> some View {
+        proseText(text).llProse(color).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func mark(_ level: StatusSquare.Level, _ text: String, _ color: Color) -> some View {
+        HStack(spacing: Theme.Metric.grid * 2) {
+            StatusSquare(level: level)
+            MicroLabel(text, color: color)
+        }
+    }
+
+    private func choice(_ label: String, _ value: Method) -> some View {
+        Button(label) { method = value }
+            .buttonStyle(InstrumentButtonStyle(emphasis: method == value ? .primary : .secondary))
+            .accessibilityAddTraits(method == value ? .isSelected : [])
+    }
+
+    private func handOver(_ text: String, copy: String, copied: String? = nil, subject: String) -> some View {
+        HStack(spacing: Theme.Metric.grid * 2) {
+            CopyButton(text: copied ?? text, label: copy, emphasis: .primary)
+            ShareLink(item: text, subject: Text(subject)) { Text("SEND IT") }
+                .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
+        }
+    }
+
+    private func command(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Metric.grid * 2) {
+            Text(text).llValue(Theme.inkBright).textSelection(.enabled)
+            Spacer(minLength: Theme.Metric.grid)
+            CopyButton(text: text)
+        }
+    }
+
+    private func navigation(next: String?, ready: Bool, action: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Metric.grid * 4) {
+            Hairline()
+            HStack {
+                Button("PREVIOUS STEP") { go(SetupStep(rawValue: step.rawValue - 1) ?? .welcome) }
+                    .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
+                Spacer()
+                if let next {
+                    Button(next, action: action)
+                        .buttonStyle(InstrumentButtonStyle(emphasis: ready ? .primary : .secondary))
+                }
+            }
+        }
+        .padding(.top, Theme.Metric.grid * 2)
     }
 
     private func watch() async {
@@ -136,7 +275,7 @@ struct SetupGuideView: View {
         guard !finished, scenePhase != .background else { return }
         guard SetupProbe.isPlausible(name) else {
             state = name.isEmpty ? .idle
-                : .waiting("Just the name, with no port and no spaces. The guide assumes tailscale serve on 443.")
+                : .waiting("Only the address, with no spaces and no port.")
             return
         }
         // Debounce: a name being typed is not worth a request per letter.
@@ -149,9 +288,15 @@ struct SetupGuideView: View {
                 finished = true
                 var host = Host()
                 host.hostname = name
+                // The short name. The full address is already on the line
+                // below it, and it truncates everywhere a name is printed.
+                host.name = SetupProbe.shortName(name)
                 // A beat on FOUND, so the jump to the terminal reads as the
                 // guide finishing rather than the screen glitching.
                 try? await Task.sleep(for: .milliseconds(700))
+                // Ready for the next first run, if every host is ever deleted.
+                stepIndex = 0
+                hostname = ""
                 onFound(host)
                 return
             }
@@ -179,12 +324,18 @@ enum SetupProbe {
     /// What people actually paste: the whole `wss://name/v1/shell` line from
     /// `landlined doctor`, a trailing dot from `tailscale status`, a space.
     static func normalize(_ raw: String) -> String {
+        if let scanned = SetupLink.hostname(from: raw) { return scanned }
         var name = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if let scheme = name.range(of: "://") { name = String(name[scheme.upperBound...]) }
         if let slash = name.firstIndex(of: "/") { name = String(name[..<slash]) }
         if name.hasSuffix(":443") { name.removeLast(4) }
         while name.hasSuffix(".") { name.removeLast() }
         return name
+    }
+
+    /// `macbook` from `macbook.tail1234.ts.net`.
+    static func shortName(_ hostname: String) -> String {
+        hostname.split(separator: ".").first.map(String.init) ?? hostname
     }
 
     static func isPlausible(_ name: String) -> Bool {
@@ -207,7 +358,7 @@ enum SetupProbe {
     }
 
     private static let stillInstalling =
-        "Checking every few seconds. This moves on by itself once the command on the computer finishes."
+        "Keep this open. It connects by itself when the command finishes."
 
     /// Only the daemon's own answer counts as found. `GET /v1/sessions`
     /// checks the tailnet login before anything else: a login the daemon does
@@ -219,9 +370,9 @@ enum SetupProbe {
         case 401: .found
         case 403: .notAllowed
         case 502, 503, 504:
-            .waiting("Tailscale serve is on, but the daemon is not answering yet. If this lasts, run `landlined doctor` on the computer.")
+            .waiting("Almost there. If this lasts, run `landlined doctor` on the computer. It says what to fix.")
         default:
-            .waiting("Something answered at that name, but it is not Landline. Check the name against `landlined doctor`.")
+            .waiting("That address is not running Landline. Check it against what the command printed.")
         }
     }
 
@@ -229,12 +380,12 @@ enum SetupProbe {
         switch error {
         case .cannotFindHost, .dnsLookupFailed:
             hostname.hasSuffix(".ts.net")
-                ? .waiting("That name does not resolve yet. Is Tailscale on, on this device?")
-                : .waiting("Use the full name, ending in .ts.net, from the `app url` line.")
+                ? .waiting("Can't find it yet. Check the spelling, and that Tailscale is on, on this device.")
+                : .waiting("Use the full address, ending in .ts.net.")
         case .secureConnectionFailed, .serverCertificateUntrusted,
              .serverCertificateHasBadDate, .serverCertificateNotYetValid,
              .serverCertificateHasUnknownRoot:
-            .waiting("The machine answered without a valid certificate. Use the full .ts.net name, and give `landlined install` a moment to turn on HTTPS.")
+            .waiting("Almost there. The secure connection can take a minute the first time. Use the full address, ending in .ts.net.")
         case .notConnectedToInternet:
             .waiting("This device is offline.")
         default:

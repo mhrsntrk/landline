@@ -23,7 +23,7 @@ enum PurchaseFailure: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unavailable: "The App Store couldn't load this purchase. Check your connection and try again."
-        case .unverified: "The App Store couldn't verify your purchase. Try Restore purchases. Your hosts and settings are safe."
+        case .unverified: "The App Store couldn't verify your purchase. Check your connection and try again. Everything you saved is safe."
         }
     }
 }
@@ -69,7 +69,9 @@ enum PurchaseFailure: LocalizedError {
                     isProduction: app.environment == .production)
             } catch {
                 // A verified trial is usable even if the app receipt is temporarily unavailable.
-                guard result.trialStartedAt != nil else { throw error }
+                // Without one, say so rather than throw: a throw here left a new
+                // user on a screen where neither the trial nor the unlock worked.
+                result.originUnverified = result.trialStartedAt == nil
             }
         }
         return result
@@ -123,6 +125,7 @@ enum PurchaseFailure: LocalizedError {
 @MainActor @Observable
 final class Purchases {
     let access: LandlineAccess
+    let free: FreeSessions
     private(set) var products: [PurchaseProduct] = []
     private(set) var isBusy = false
     private(set) var isLoadingProducts = false
@@ -156,9 +159,13 @@ final class Purchases {
 
     init(access: LandlineAccess,
          client: (any PurchaseClient)? = nil,
+         free: FreeSessions? = nil,
          reminders: (any TrialReminderScheduler)? = nil,
          defaults: UserDefaults = .standard) {
         self.access = access
+        // As below: a test that injects a client never touches the real store.
+        self.free = free ?? FreeSessions(store: client == nil
+            ? KeychainFreeSessionStore() : MemoryFreeSessionStore())
         // Only the production client gets real notifications. A test that
         // injects its own client never touches the notification center.
         self.reminders = reminders ?? (client == nil
@@ -169,9 +176,11 @@ final class Purchases {
     }
 
     var unlockProduct: PurchaseProduct? { products.first { $0.id == LandlineProducts.unlock } }
-    var canStartTrial: Bool {
-        access.status() == .trialAvailable && unlockProduct != nil
-            && products.contains { $0.id == LandlineProducts.trial && $0.price == 0 }
+
+    /// Whether a terminal may open: bought, in a trial started before 1.7, or
+    /// with free sessions left.
+    func canConnect(at now: Date = .now) -> Bool {
+        access.hasFullAccess(at: now) || free.canOpen(at: now)
     }
 
     func start() {
@@ -195,6 +204,10 @@ final class Purchases {
         do {
             let entitlements = try await client.entitlements()
             guard revision == refreshRevision, !Task.isCancelled else { return false }
+            // Verified state is never replaced by an unverified reading.
+            if entitlements.originUnverified, let known = access.entitlements, !known.originUnverified {
+                return false
+            }
             access.update(entitlements)
             message = nil
             await syncReminders()
@@ -221,13 +234,13 @@ final class Purchases {
         } catch { message = error.localizedDescription }
     }
 
-    func startTrial() async {
-        guard canStartTrial else { return }
-        await purchase(LandlineProducts.trial)
+    /// Buying needs to know this person has not bought Landline already.
+    var canUnlock: Bool {
+        unlockProduct != nil && access.entitlements?.originUnverified == false
     }
 
     func unlock() async {
-        guard unlockProduct != nil, access.status() != .unlocked, access.status() != .checking else { return }
+        guard canUnlock, unlockProduct != nil, access.status() != .unlocked, access.status() != .checking else { return }
         await purchase(LandlineProducts.unlock)
     }
 
@@ -239,11 +252,6 @@ final class Purchases {
         do {
             switch try await client.purchase(id) {
             case .purchased:
-                // Permission is asked right after the trial starts, the moment
-                // the reminders become worth having. `refresh` then schedules them.
-                if id == LandlineProducts.trial, remindersEnabled {
-                    await askForReminderPermission()
-                }
                 if await refresh(), access.hasFullAccess() {
                     message = "Landline is ready. Every feature is unlocked."
                     // `RootView` offers the rating prompt once nothing is on top.
@@ -283,7 +291,9 @@ final class Purchases {
             case .unlocked: message = "Your purchase is restored. Welcome back."
             case .trial: message = "Your original trial is restored."
             case .expired: message = "Your trial has ended. No full unlock was found for this Apple Account."
-            case .trialAvailable: message = "No purchase was found for this Apple Account."
+            case .notPurchased where access.entitlements?.originUnverified == true:
+                message = PurchaseFailure.unverified.localizedDescription
+            case .notPurchased: message = "No purchase was found for this Apple Account."
             case .checking: break
             }
         } catch { message = error.localizedDescription }
@@ -293,8 +303,9 @@ final class Purchases {
 #if DEBUG
 /// Debug hook: a fixed purchase state, so the paywall and the countdown can be
 /// looked at on a simulator with no App Store account.
-/// `LANDLINE_DEMO_ACCESS=available|trial|expired`, with
-/// `LANDLINE_DEMO_TRIAL_HOURS_LEFT` for the trial (default 48).
+/// `LANDLINE_DEMO_ACCESS=available|trial|expired|unlocked`, with
+/// `LANDLINE_DEMO_TRIAL_HOURS_LEFT` for the trial (default 48) and
+/// `LANDLINE_DEMO_FREE_LEFT` for the free sessions (default all of them).
 @MainActor final class DemoPurchaseClient: PurchaseClient {
     private let state: String
     private let hoursLeft: Double
@@ -305,6 +316,12 @@ final class Purchases {
         hoursLeft = environment["LANDLINE_DEMO_TRIAL_HOURS_LEFT"].flatMap(Double.init) ?? 48
     }
 
+    var free: FreeSessions {
+        let left = ProcessInfo.processInfo.environment["LANDLINE_DEMO_FREE_LEFT"].flatMap(Int.init)
+            ?? FreeSessions.allowance
+        return FreeSessions(store: MemoryFreeSessionStore(.init(used: FreeSessions.allowance - left)))
+    }
+
     func products() async throws -> [PurchaseProduct] {
         [.init(id: LandlineProducts.trial, displayPrice: "$0.00", price: 0),
          .init(id: LandlineProducts.unlock, displayPrice: "$6.99", price: 6.99)]
@@ -313,6 +330,7 @@ final class Purchases {
         let length = LandlineProducts.trialDuration
         switch state {
         case "trial": return .init(trialStartedAt: Date().addingTimeInterval(hoursLeft * 3600 - length))
+        case "unlocked": return .init(unlocked: true)
         case "expired": return .init(trialStartedAt: Date().addingTimeInterval(-length - 3600))
         default: return .init()
         }

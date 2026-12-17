@@ -1,22 +1,17 @@
 import SwiftUI
 
 extension AccessStatus {
-    var label: String {
+    /// The host list's banner: what is left, so the end is never a surprise.
+    func bannerLabel(now: Date, freeLeft: Int) -> String {
         switch self {
-        case .checking: "CHECKING PURCHASE"
-        case .trialAvailable: "7 DAYS FREE"
-        case .trial: "TRIAL ACTIVE"
-        case .expired: "TRIAL ENDED"
         case .unlocked: "UNLOCKED"
-        }
-    }
-
-    /// The host list's banner: the trial as a countdown, so its end is never
-    /// a surprise.
-    func bannerLabel(now: Date) -> String {
-        switch self {
         case .trial(let end): "TRIAL · \(TrialCountdown.remaining(until: end, now: now))"
-        default: label
+        case .checking, .notPurchased, .expired:
+            switch freeLeft {
+            case 0: "FREE SESSIONS USED"
+            case 1: "1 FREE SESSION LEFT"
+            default: "\(freeLeft) FREE SESSIONS LEFT"
+            }
         }
     }
 }
@@ -24,6 +19,8 @@ extension AccessStatus {
 struct PurchaseScreen: View {
     var leading: HeaderLeading = .back
     var indexColumn: Binding<NavigationSplitViewVisibility>?
+    /// The computer the user was opening when this appeared, if there was one.
+    var hostName: String?
     @Environment(Purchases.self) private var purchases
 
     var body: some View {
@@ -64,24 +61,19 @@ struct PurchaseScreen: View {
             .background(Theme.panel)
             .overlay(alignment: .bottom) { Hairline() }
         } else {
-            SettingHeader(title: "LANDLINE", annotation: "TRIAL & PURCHASE", leading: leading)
+            SettingHeader(title: "LANDLINE", annotation: "PURCHASE", leading: leading)
         }
     }
 
+    private var freeLeft: Int { purchases.free.remaining }
+
     private func offer(status: AccessStatus, now: Date) -> some View {
         VStack(alignment: .leading, spacing: Theme.Metric.grid * 5) {
-            MicroLabel(status.bannerLabel(now: now),
-                       color: status == .unlocked ? Theme.ok : status == .expired ? Theme.warn : Theme.accent)
+            MicroLabel(status.bannerLabel(now: now, freeLeft: freeLeft),
+                       color: status == .unlocked ? Theme.ok
+                           : !status.hasFullAccess && freeLeft == 0 ? Theme.warn : Theme.accent)
             Text(title(status, now: now)).llTitle().fixedSize(horizontal: false, vertical: true)
-            if status != .unlocked {
-                // The line that sells it: people who reach for a terminal app
-                // have been burned by subscriptions, and this one is not.
-                Text("One-time purchase.\nNo subscription.")
-                    .llTitle(Theme.accent)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             Text(disclosure(status)).llProse().fixedSize(horizontal: false, vertical: true)
-            Hairline()
 
             if status != .unlocked {
                 if let product = purchases.unlockProduct {
@@ -89,12 +81,19 @@ struct PurchaseScreen: View {
                 } else {
                     Text(purchases.isLoadingProducts
                          ? "Connecting to the App Store…"
-                         : "Connect to the App Store to see your local price and start a trial or purchase.")
+                         : "Can't reach the App Store. Check your connection and try again.")
                         .llProse().fixedSize(horizontal: false, vertical: true)
+                }
+                // Every state that cannot buy has a way forward: products that
+                // did not load, a check still pending, a receipt Apple could
+                // not read.
+                if !purchases.canUnlock {
                     Button("TRY AGAIN") { Task { await purchases.reload() } }
                         .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
                         .disabled(purchases.isBusy || purchases.isLoadingProducts)
                 }
+                Hairline()
+                benefits
                 Hairline()
             }
 
@@ -105,8 +104,8 @@ struct PurchaseScreen: View {
             if let message = purchases.message {
                 Text(message).llProse().fixedSize(horizontal: false, vertical: true)
             }
-            if status != .unlocked {
-                Text("Requires Tailscale on your devices and the free landlined daemon on each computer.")
+            if status != .unlocked, hostName == nil {
+                Text("Needs Tailscale on both devices and the free Landline helper on your computer.")
                     .llProse(Theme.inkMuted).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: Theme.Metric.gutter) {
@@ -124,64 +123,68 @@ struct PurchaseScreen: View {
         .padding(.vertical, Theme.Metric.grid * 4)
     }
 
-    /// One primary action per state: start the trial when there is one to
-    /// start, otherwise buy. Buying stays available during the trial.
+    /// What the money buys, in the words of someone using it.
+    private var benefits: some View {
+        VStack(alignment: .leading, spacing: Theme.Metric.grid * 3) {
+            benefit("STAYS", "Lock your phone or lose signal. Your session is still there when you come back.")
+            benefit("KEYS", "Esc, Tab, Ctrl, arrows and tmux keys above the keyboard.")
+            benefit("FILES", "Send a photo or file to your computer from the terminal.")
+            benefit("ALL", "Every computer you own, for one price.")
+        }
+    }
+
+    private func benefit(_ label: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Metric.grid * 3) {
+            MicroLabel(label, color: Theme.accent)
+                .frame(width: 48, alignment: .leading)
+                .llMeasuredColumn()
+            Text(text).llProse().fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     @ViewBuilder
     private func actions(status: AccessStatus, product: PurchaseProduct) -> some View {
         @Bindable var purchases = purchases
-        switch status {
-        case .trialAvailable:
-            Button("START 7-DAY FREE TRIAL") { Task { await purchases.startTrial() } }
-                .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
-                .disabled(!purchases.canStartTrial || purchases.isBusy)
-            Text("Landline will remind you two days and one day before the trial ends. You can switch them off on this screen at any time.")
-                .llProse().fixedSize(horizontal: false, vertical: true)
-            Button("UNLOCK NOW · \(product.displayPrice)") { Task { await purchases.unlock() } }
-                .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
-                .disabled(purchases.isBusy)
-        case .trial:
+        if purchases.canUnlock {
             Button("UNLOCK LANDLINE · \(product.displayPrice)") { Task { await purchases.unlock() } }
                 .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
                 .disabled(purchases.isBusy)
+        }
+        // Only someone who started the old trial still has one to be reminded of.
+        if case .trial = status {
             InstrumentToggle(
                 title: "REMIND ME BEFORE IT ENDS",
                 isOn: $purchases.remindersEnabled,
                 note: !purchases.remindersEnabled
-                    ? "No reminders. The host list still shows the days left."
+                    ? "No reminders. The main screen still shows the days left."
                     : purchases.remindersAllowedBySystem
-                        ? "Two notifications: two days and one day before the trial ends."
+                        ? "Two days and one day before."
                         : "Notifications are off for Landline in iOS Settings, so these cannot arrive.")
-        default:
-            Button("UNLOCK LANDLINE · \(product.displayPrice)") { Task { await purchases.unlock() } }
-                .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
-                .disabled(purchases.isBusy || status == .checking)
         }
     }
 
     private func title(_ status: AccessStatus, now: Date) -> String {
         switch status {
-        case .checking: "Checking your access."
-        case .trialAvailable: "Your machines, on the line."
         case .trial(let end): "Trial: \(TrialCountdown.remaining(until: end, now: now).lowercased())."
-        case .expired: "Your trial has ended."
         case .unlocked: "Landline is yours."
+        case .checking, .notPurchased, .expired:
+            freeLeft > 0 ? "Your computer's terminal, anywhere." : "Keep \(hostName ?? "your computer") in your pocket."
         }
     }
 
     private func disclosure(_ status: AccessStatus) -> String {
-        let price = purchases.unlockProduct?.displayPrice
-        let then = price.map { "Then \($0), paid once, if you keep it." } ?? "Then a one-time purchase if you keep it."
+        let once = purchases.unlockProduct.map { "\($0.displayPrice) once" } ?? "one payment"
         switch status {
         case .unlocked:
-            return "Every terminal feature is unlocked. Existing Landline users keep full access."
-        case .checking:
-            return "Checking your App Store purchases. Your saved hosts, settings and snippets are safe."
-        case .expired:
-            return "Your hosts, settings and snippets are all kept. Unlock once to connect again, on every machine."
-        case .trialAvailable:
-            return "Every host and every feature, free for seven days from when you start. \(then) No automatic charge. After the trial, connecting requires the unlock; your hosts and settings stay saved."
+            return "Everything is unlocked. Thank you."
         case .trial(let end):
-            return "Every feature until \(end.formatted(date: .abbreviated, time: .shortened)). \(then) No automatic charge. Your hosts and settings stay saved either way."
+            return "Free until \(end.formatted(date: .abbreviated, time: .shortened)). After that, connecting needs the unlock: \(once). No subscription, no automatic charge."
+        case .checking, .notPurchased, .expired:
+            guard freeLeft > 0 else {
+                return "You have used your free sessions. Pay \(once) to keep connecting. No subscription. Everything you saved is still here, and nothing on your computer was closed."
+            }
+            return "When your free sessions run out, connecting needs the unlock: \(once). No subscription. A session counts after a minute connected, and coming back within 30 minutes is the same session."
         }
     }
 }

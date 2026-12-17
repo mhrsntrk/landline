@@ -49,6 +49,8 @@ struct HostEntityQuery: EntityQuery, EnumerableEntityQuery {
 final class IntentRouter {
     static let shared = IntentRouter()
     var pendingHostID: UUID?
+    /// A computer named by a scanned code, waiting for the user to say yes.
+    var pendingLink: String?
 }
 
 struct OpenHostIntent: AppIntent {

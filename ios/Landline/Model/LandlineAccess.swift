@@ -2,6 +2,8 @@ import Foundation
 import Observation
 
 enum LandlineProducts {
+    /// Offered by 1.1 to 1.6 and no longer sold here. Still read, so a trial
+    /// someone started then runs to its end.
     static let trial = "com.landlineclient.app.trial7days"
     static let unlock = "com.landlineclient.app.fullUnlock"
     static let all: Set<String> = [trial, unlock]
@@ -13,10 +15,14 @@ struct PurchaseEntitlements: Equatable {
     var unlocked = false
     var trialStartedAt: Date?
     var trialRevoked = false
+    /// Apple's app receipt could not be read, so it is unknown whether this
+    /// person bought Landline before the trial existed. Enough to start a free
+    /// trial, not enough to be charged for something they may already own.
+    var originUnverified = false
 }
 
 enum AccessStatus: Equatable {
-    case checking, trialAvailable, unlocked, expired
+    case checking, notPurchased, unlocked, expired
     case trial(until: Date)
 
     var hasFullAccess: Bool {
@@ -42,7 +48,7 @@ final class LandlineAccess {
     func status(at now: Date = .now) -> AccessStatus {
         guard let entitlements else { return .checking }
         if entitlements.unlocked { return .unlocked }
-        guard let start = entitlements.trialStartedAt else { return .trialAvailable }
+        guard let start = entitlements.trialStartedAt else { return .notPurchased }
         let end = start.addingTimeInterval(LandlineProducts.trialDuration)
         guard !entitlements.trialRevoked, now >= start, now < end else { return .expired }
         return .trial(until: end)

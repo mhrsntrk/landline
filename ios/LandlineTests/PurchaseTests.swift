@@ -16,7 +16,8 @@ import UserNotifications
         host.lastSessionID = "keep-this-session"
         hosts.add(host)
         let access = LandlineAccess(entitlements: .init(trialStartedAt: .now))
-        let purchases = Purchases(access: access, client: StubPurchaseClient())
+        let spent = FreeSessions(store: MemoryFreeSessionStore(.init(used: FreeSessions.allowance)))
+        let purchases = Purchases(access: access, client: StubPurchaseClient(), free: spent)
         let transport = FakeTransport()
         let connection = Connection(makeTransport: { transport })
         defer { connection.disconnect(sendDetach: true) }
@@ -45,11 +46,45 @@ import UserNotifications
         XCTAssertEqual(transport.sentRaw.count, socketsBefore, "Expired screen must not reconnect")
     }
 
+    func testAFreeSessionInProgressIsNeverCutOff() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let hosts = HostStore(fileURL: directory.appendingPathComponent("hosts.json"))
+        var host = Host(name: "test", hostname: "example.invalid")
+        host.lastSessionID = "keep-this-session"
+        hosts.add(host)
+        let access = LandlineAccess(entitlements: .init())
+        // The last session, resumed one second before its half hour is up.
+        let free = FreeSessions(store: MemoryFreeSessionStore(.init(
+            used: FreeSessions.allowance, lastLive: .now.addingTimeInterval(1.5 - FreeSessions.sameSessionGap))))
+        let purchases = Purchases(access: access, client: StubPurchaseClient(), free: free)
+        let transport = FakeTransport()
+        let connection = Connection(makeTransport: { transport })
+        defer { connection.disconnect(sendDetach: true) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIHostingController(rootView:
+            TerminalScreen(host: host, connection: connection)
+                .environment(hosts)
+                .environment(SettingsStore(fileURL: directory.appendingPathComponent("settings.json")))
+                .environment(purchases))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNotNil(transport.connectedTo)
+        transport.deliverJSON(type: 0x82, #"{"session_id":"keep-this-session","cols":80,"rows":24,"replay_bytes":0,"shell":"/bin/zsh","host":"test","created_at":0}"#)
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertFalse(purchases.canConnect(), "nothing new may open")
+        XCTAssertFalse(transport.cancelled, "the open session stays")
+    }
+
     func testTrialIsExactlySevenDaysAndNeverStartsFromInstallOrRestore() {
         let access = LandlineAccess()
         XCTAssertEqual(access.status(at: now), .checking)
         access.update(PurchaseEntitlements())
-        XCTAssertEqual(access.status(at: now), .trialAvailable)
+        XCTAssertEqual(access.status(at: now), .notPurchased)
         access.update(PurchaseEntitlements(trialStartedAt: now))
         let end = now.addingTimeInterval(604800)
         XCTAssertEqual(access.status(at: now), .trial(until: end))
@@ -83,10 +118,9 @@ import UserNotifications
         let access = LandlineAccess()
         let purchases = Purchases(access: access, client: client)
         await purchases.reload()
-        XCTAssertTrue(purchases.canStartTrial)
         client.outcome = .cancelled
-        await purchases.startTrial()
-        XCTAssertEqual(access.status(), .trialAvailable)
+        await purchases.unlock()
+        XCTAssertEqual(access.status(), .notPurchased)
         XCTAssertNil(purchases.message)
         client.outcome = .pending
         await purchases.unlock()
@@ -99,21 +133,21 @@ import UserNotifications
         XCTAssertFalse(purchases.isBusy)
     }
 
-    func testTrialRequiresAFreeProductAndKnownUnlockPrice() async {
+    func testConnectingNeedsFreeSessionsATrialOrTheUnlock() async {
         let client = StubPurchaseClient()
-        let purchases = Purchases(access: LandlineAccess(), client: client)
-        client.catalog = [.init(id: LandlineProducts.trial, displayPrice: "$0.00", price: 0)]
+        let spent = FreeSessions(store: MemoryFreeSessionStore(.init(used: FreeSessions.allowance)))
+        let purchases = Purchases(access: LandlineAccess(), client: client, free: spent)
         await purchases.reload()
-        XCTAssertFalse(purchases.canStartTrial)
-        client.catalog.append(.init(id: LandlineProducts.unlock, displayPrice: "€2.99", price: 2.99))
-        await purchases.reload()
-        XCTAssertTrue(purchases.canStartTrial)
-        XCTAssertEqual(purchases.unlockProduct?.displayPrice, "€2.99")
-        client.catalog[0] = .init(id: LandlineProducts.trial, displayPrice: "$1.00", price: 1)
-        await purchases.reload()
-        XCTAssertFalse(purchases.canStartTrial)
-        await purchases.startTrial()
-        XCTAssertEqual(client.purchaseCount, 0)
+        XCTAssertFalse(purchases.canConnect())
+        client.snapshot = PurchaseEntitlements(trialStartedAt: .now)
+        await purchases.refresh()
+        XCTAssertTrue(purchases.canConnect(), "a trial started before 1.7 runs to its end")
+        client.snapshot = PurchaseEntitlements(unlocked: true)
+        await purchases.refresh()
+        XCTAssertTrue(purchases.canConnect())
+
+        let fresh = Purchases(access: LandlineAccess(), client: StubPurchaseClient())
+        XCTAssertTrue(fresh.canConnect(), "free sessions never wait for the App Store")
     }
 
     func testRestoreUsesOriginalTrialDateAndDoesNotTurnItIntoAnUnlock() async {
@@ -126,7 +160,6 @@ import UserNotifications
         XCTAssertEqual(client.restoreCount, 1)
         XCTAssertEqual(purchases.access.status(), .expired)
         XCTAssertEqual(purchases.access.entitlements?.trialStartedAt, original)
-        XCTAssertFalse(purchases.canStartTrial)
         XCTAssertTrue(purchases.message?.contains("trial has ended") == true)
     }
 
@@ -145,13 +178,31 @@ import UserNotifications
         XCTAssertNotNil(purchases.message)
     }
 
+    func testUnreadableReceiptStillConnectsButNeverCharges() async {
+        let client = StubPurchaseClient()
+        client.snapshot = .init(originUnverified: true)
+        let purchases = Purchases(access: LandlineAccess(), client: client)
+        await purchases.reload()
+        XCTAssertFalse(purchases.access.hasFullAccess())
+        XCTAssertTrue(purchases.canConnect())
+        XCTAssertFalse(purchases.canUnlock)
+    }
+
+    func testUnreadableReceiptNeverReplacesAVerifiedUnlock() async {
+        let client = StubPurchaseClient()
+        client.snapshot = .init(originUnverified: true)
+        let access = LandlineAccess(entitlements: .init(unlocked: true))
+        let purchases = Purchases(access: access, client: client)
+        await purchases.refresh()
+        XCTAssertEqual(access.status(), .unlocked)
+    }
+
     func testUnverifiedInitialEntitlementsNeverGrantAccess() async {
         let client = StubPurchaseClient()
         client.error = PurchaseFailure.unverified
         let purchases = Purchases(access: LandlineAccess(), client: client)
         await purchases.reload()
         XCTAssertFalse(purchases.access.hasFullAccess())
-        XCTAssertFalse(purchases.canStartTrial)
         XCTAssertNotNil(purchases.message)
     }
 }
@@ -225,22 +276,7 @@ import UserNotifications
         XCTAssertEqual(TrialCountdown.remaining(until: end, now: end.addingTimeInterval(-5 * 3600 + 1)), "5 HOURS LEFT")
         XCTAssertEqual(TrialCountdown.remaining(until: end, now: end.addingTimeInterval(-60)), "UNDER AN HOUR LEFT")
         XCTAssertEqual(TrialCountdown.remaining(until: end, now: end), "ENDED")
-        XCTAssertEqual(AccessStatus.trial(until: end).bannerLabel(now: now), "TRIAL · 7 DAYS LEFT")
-    }
-
-    func testStartingTheTrialAsksPermissionAndSchedulesReminders() async {
-        let client = StubPurchaseClient()
-        let reminders = RecordingTrialReminderScheduler()
-        let purchases = Purchases(access: LandlineAccess(), client: client,
-                                  reminders: reminders, defaults: freshDefaults())
-        await purchases.reload()
-        XCTAssertEqual(reminders.authorizationRequests, 0)
-        client.outcome = .purchased
-        client.afterPurchase = PurchaseEntitlements(trialStartedAt: .now)
-        await purchases.startTrial()
-        XCTAssertEqual(reminders.authorizationRequests, 1)
-        XCTAssertEqual(reminders.scheduled.map(\.id), TrialReminders.ids)
-        XCTAssertTrue(reminders.scheduled[0].body.contains("$2.99"))
+        XCTAssertEqual(AccessStatus.trial(until: end).bannerLabel(now: now, freeLeft: 5), "TRIAL · 7 DAYS LEFT")
     }
 
     func testUnlockOrOptOutCancelsButAFailedRefreshDoesNot() async {
@@ -285,7 +321,8 @@ import UserNotifications
         XCTAssertEqual(SetupProbe.normalize(" wss://MacBook.tail1234.ts.net./v1/shell\n"), "macbook.tail1234.ts.net")
         XCTAssertEqual(SetupProbe.normalize("https://box.tail1234.ts.net:443/"), "box.tail1234.ts.net")
         XCTAssertFalse(SetupProbe.isPlausible("box.ts.net:8443"))
-        XCTAssertTrue(HostSetup.shareText.contains(HostSetup.oneLine))
+        XCTAssertEqual(SetupProbe.shortName("macbook.tail1234.ts.net"), "macbook")
+        XCTAssertTrue(HostSetup.shareText.contains(HostSetup.installScript))
     }
 }
 

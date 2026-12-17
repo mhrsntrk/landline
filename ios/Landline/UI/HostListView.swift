@@ -49,14 +49,9 @@ struct HostListView: View {
 
     /// What tapping the banner does, with the price once the App Store has
     /// sent it. A countdown with no way to act on it is only a warning.
-    private func bannerAction(_ status: AccessStatus) -> String {
-        switch status {
-        case .trial, .expired:
-            if let price = purchases.unlockProduct?.displayPrice { return "UNLOCK \(price) ›" }
-            return "UNLOCK ›"
-        default:
-            return "TRIAL & PURCHASE ›"
-        }
+    private var bannerAction: String {
+        if let price = purchases.unlockProduct?.displayPrice { return "UNLOCK \(price) ›" }
+        return "UNLOCK ›"
     }
 
     var body: some View {
@@ -64,13 +59,15 @@ struct HostListView: View {
             header
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 let status = purchases.access.status(at: context.date)
-                if status != .unlocked {
+                // Nothing to count or sell until there is a computer to reach.
+                if status != .unlocked, status != .checking, !store.hosts.isEmpty {
                     Button { showingPurchase = true } label: {
                         HStack {
-                            MicroLabel(status.bannerLabel(now: context.date),
-                                       color: status == .expired ? Theme.warn : Theme.accent)
+                            MicroLabel(status.bannerLabel(now: context.date, freeLeft: purchases.free.remaining),
+                                       color: !status.hasFullAccess && purchases.free.remaining == 0
+                                           ? Theme.warn : Theme.accent)
                             Spacer()
-                            Text(bannerAction(status)).llValue(Theme.accent)
+                            Text(bannerAction).llValue(Theme.accent)
                         }
                         .padding(.horizontal, Theme.Metric.gutter)
                         .frame(minHeight: Theme.Metric.rowHeight)
@@ -231,8 +228,12 @@ struct HostListView: View {
                     Button("RECHECK") { reachability.probe(store.hosts) }
                         .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
                 }
-                Button("+ HOST") { showingAddSheet = true }
-                    .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
+                // With no hosts the guide below is the way to add one, and a
+                // second button up here opens the form it exists to avoid.
+                if !store.hosts.isEmpty {
+                    Button("+ HOST") { showingAddSheet = true }
+                        .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
+                }
             }
             // Title and two bordered controls share one line on the narrowest
             // phone. Past xxLarge the title truncated and RECHECK broke across
@@ -302,6 +303,7 @@ struct HostListView: View {
 
     private var countsAnnotation: String {
         let total = store.hosts.count
+        if total == 0 { return "SETUP" }
         let reachable = store.hosts.filter { reachability.level(for: $0) == .connected }.count
         let hostWord = total == 1 ? "HOST" : "HOSTS"
         return "\(total) \(hostWord) / \(reachable) REACHABLE"
@@ -687,18 +689,13 @@ private struct EmptyIndexView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Metric.grid * 5) {
-                MicroLabel("NO HOSTS")
-
                 if dense {
-                    Text("Nothing in the index yet. The pane beside this one walks through the setup.")
+                    Text("Your computers will be listed here.")
                         .llProse()
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("+ ADD HOST", action: addHost)
-                        .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
+                    Button("ADD BY HAND", action: addHost)
+                        .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
                 } else {
-                    Text("Landline reaches computers you already own, over your own tailnet. Two steps, and the second one finishes by itself.")
-                        .llProse()
-                        .fixedSize(horizontal: false, vertical: true)
                     SetupGuideView(onFound: onFound, addManually: addHost)
                 }
             }
@@ -717,38 +714,52 @@ private struct EmptyIndexView: View {
 /// that the allowlist step was missing from every set of instructions, and a
 /// new user who followed them exactly ended at NOT ALLOWED.
 enum HostSetup {
+    static let tailscaleURL = URL(string: "https://apps.apple.com/app/tailscale/id1470499037")!
+
     static let installScript =
         "curl -fsSL https://raw.githubusercontent.com/mhrsntrk/landline/main/packaging/install.sh | sh"
 
-    /// The whole host side as one pasteable line. `install` returns once the
-    /// service is loaded; `;` rather than `&&` before `doctor` so a partial
-    /// install still prints what is missing.
-    static let oneLine = "brew install mhrsntrk/tap/landline && landlined install; landlined doctor"
+    static let skillURL = "https://raw.githubusercontent.com/mhrsntrk/landline/main/skills/landline-setup/SKILL.md"
+
+    /// For someone else's agent to read, so it says what may be done without
+    /// asking and where only the person can act. The steps themselves live in
+    /// the skill file, which can be corrected without an app release.
+    static let agentPrompt = """
+    Set up Landline on this computer, so I can use its terminal from my phone.
+
+    Landline is an open source daemon, landlined (https://github.com/mhrsntrk/landline). \
+    It gives my phone a shell on this computer over my own Tailscale network.
+
+    Follow this guide: \(skillURL)
+
+    - Tell me briefly what each step does before you do it.
+    - Ask me before using sudo or anything that needs my password.
+    - Stop and wait for me if I have to sign in to Tailscale or open a Tailscale link. \
+    I use the same Tailscale account on my phone.
+    - Do not open ports, and do not change a tailscale serve setup that is already here.
+    - You are done when every check in `landlined doctor` says ok. If one fails, fix it and run it again.
+
+    Then give me the address it prints, and if `landlined qr` works, tell me to run \
+    it in my own terminal to see the code my phone scans.
+    """
 
     static var shareText: String {
         """
-        Landline setup, run on the machine you want to reach.
-        Tailscale must be running there, signed in to the same tailnet as your phone.
+        Landline setup. Do this on the computer you want to reach.
 
-        With Homebrew (macOS or Linux), paste this one line into a terminal:
-           \(oneLine)
+        Mac or Linux: open a terminal and paste this line.
 
-        Step by step, or without Homebrew:
-
-        1. Install the daemon (macOS or Linux with Homebrew):
-           brew install mhrsntrk/tap/landline
-           Without Homebrew:
            \(installScript)
-           Windows: https://github.com/mhrsntrk/landline/releases/latest
 
-        2. Start it, allow your tailnet login, turn on tailscale serve:
-           landlined install
+        Windows: download the .exe, rename it landlined.exe, and in that folder run
 
-        3. Check it and get the address for the app:
-           landlined doctor
+           .\\landlined install
+           .\\landlined doctor
 
-        Then type the name from the "app url" line into Landline on your phone.
-        The app checks for the machine and opens the terminal by itself.
+           https://github.com/mhrsntrk/landline/releases/latest
+
+        It ends with a code. Scan it with Landline on your phone.
+
         Help: https://github.com/mhrsntrk/landline#quickstart
         """
     }
@@ -760,6 +771,8 @@ enum HostSetup {
 /// a moment. A copy that says nothing leaves you tapping it again to be sure.
 struct CopyButton: View {
     let text: String
+    var label = "COPY"
+    var emphasis: InstrumentButtonStyle.Emphasis = .secondary
     @State private var copied = false
 
     var body: some View {
@@ -771,10 +784,10 @@ struct CopyButton: View {
                 copied = false
             }
         } label: {
-            Text(copied ? "COPIED" : "COPY")
+            Text(copied ? "COPIED" : label)
         }
-        .buttonStyle(InstrumentButtonStyle(emphasis: .secondary))
-        .accessibilityLabel(Text("copy \(text)"))
+        .buttonStyle(InstrumentButtonStyle(emphasis: emphasis))
+        .accessibilityLabel(Text(copied ? "copied" : label == "COPY" ? "copy \(text)" : label))
     }
 }
 
@@ -917,17 +930,17 @@ enum HostDiagnosis: Equatable {
         case .unknown, .checking, .reachable:
             return nil
         case .loginNotAllowed:
-            return "The daemon answered and refused this login. On that machine run `landlined allow you@example.com` with the login this phone uses on the tailnet."
+            return "This computer does not know your Tailscale account yet. Run `landlined allow` on it."
         case .nameDoesNotResolve:
-            return "That name did not resolve. Check the hostname, and that Tailscale is connected on this phone with MagicDNS on."
+            return "Can't find this address. Check that Tailscale is on, on this device, and that the address is right."
         case .noAnswer:
-            return "Nothing answered on that port. Check `landlined doctor` on the host: the daemon may be down, or `tailscale serve` may not be forwarding to it."
+            return "No answer. Is the computer awake and on Tailscale? If it is, run `landlined doctor` on it."
         case .daemonDown:
-            return "Tailscale answered but the daemon behind it did not. Start it with `landlined install`, or check `landlined doctor` on that machine."
+            return "The computer is on, but Landline is not running there. Run `landlined install` on it."
         case .tlsFailed:
-            return "The TLS handshake failed. `tailscale serve` terminates TLS for the ts.net name, so this usually means serve is not set up on that machine."
+            return "The secure connection failed. Run `landlined doctor` on the computer. It says what to fix."
         case .noNetwork:
-            return "This phone has no network."
+            return "This device is offline."
         }
     }
 }
@@ -985,6 +998,27 @@ enum DemoSeed {
     static var setupHostname: String? {
         #if DEBUG
         return ProcessInfo.processInfo.environment["LANDLINE_DEMO_SETUP_HOST"]
+        #else
+        return nil
+        #endif
+    }
+
+    /// Debug screenshot hook: park the setup guide on one step.
+    static var setupStep: SetupStep? {
+        #if DEBUG
+        let env = ProcessInfo.processInfo.environment
+        if let raw = env["LANDLINE_DEMO_SETUP_STEP"].flatMap(Int.init) { return SetupStep(rawValue: raw) }
+        return env["LANDLINE_DEMO_SETUP_HOST"] == nil ? nil : .connect
+        #else
+        return nil
+        #endif
+    }
+
+    /// Debug screenshot hook: a simulator shares the Mac's interfaces, so it
+    /// always sees the Mac's Tailscale.
+    static var tailscaleOn: Bool? {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["LANDLINE_DEMO_TAILSCALE"].map { $0 == "1" }
         #else
         return nil
         #endif

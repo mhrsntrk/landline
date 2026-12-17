@@ -162,6 +162,9 @@ Symbol chevron: this world draws its marks as glyphs on the mono grid.
 | root of a sheet | `CLOSE` | nothing is behind it, so it does not point anywhere |
 | the index itself, either shape | no cell | nothing is behind it |
 
+The setup guide moves between steps inside one screen, so its PREVIOUS STEP is an action at the
+foot of the step and not a second way off the screen.
+
 A screen never carries a second control that does what the leading cell already does. The
 terminal's closed band used to offer `[ INDEX ]` next to `[ RECONNECT ]`; it does not any more.
 

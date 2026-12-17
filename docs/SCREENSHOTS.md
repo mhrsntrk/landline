@@ -72,7 +72,7 @@ only runtime the Duo device type boots on. Xcode 27 replaced Simulator.app with
 The terminal frames need a StoreKit trial on the Duo simulator, and **uninstalling the app
 drops it**, so Duo runs clear the container in place (`KEEP_PURCHASES=1`) instead of
 reinstalling. Seed the trial once with an `SKTestSession` against
-`LandlineTests/StoreKit/Landline.storekit` that calls `Purchases.startTrial()` and does
+`LandlineTests/StoreKit/Landline.storekit` that buys the trial with `StoreKitPurchaseClient().purchase(LandlineProducts.trial)` and does
 not clear its transactions (run it with `test-without-building -only-testing:`; a run that
 also rebuilds has been seen to hang at the purchase).
 

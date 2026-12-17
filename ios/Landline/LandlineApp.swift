@@ -9,12 +9,21 @@ struct LandlineApp: App {
     @State private var purchases: Purchases = {
         #if DEBUG
         if let demo = DemoPurchaseClient() {
-            return Purchases(access: LandlineAccess(), client: demo)
+            return Purchases(access: LandlineAccess(), client: demo, free: demo.free)
         }
         #endif
         return Purchases(access: LandlineAccess())
     }()
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        #if DEBUG
+        // UI tests: start as a first launch, whatever an earlier test saved.
+        guard ProcessInfo.processInfo.environment["LANDLINE_DEMO_FRESH"] == "1" else { return }
+        for host in hostStore.hosts { hostStore.delete(host) }
+        for key in [SetupStep.key, SetupStep.addressKey] { UserDefaults.standard.removeObject(forKey: key) }
+        #endif
+    }
 
     var body: some Scene {
         WindowGroup {

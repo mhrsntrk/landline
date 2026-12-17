@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Landline**, last updated 27 November 2026.
+**Landline**, last updated 17 December 2026.
 
 Landline collects nothing. There is no account, no analytics, no telemetry, no
 crash reporting, no advertising identifier, and no server operated by the
@@ -24,7 +24,8 @@ App Store purchases separately, as described below.
 | Photos or files you attach | Not stored by the app | Only to the machine you chose, when you pick one |
 | Snippets you save | A file in the app's Documents folder | Only to the machine you type them into |
 | Files a machine sends you | A temporary file, deleted by the app after 24 hours | Never leaves the device |
-| Small preferences: rating prompt state, trial reminder choice, which hosts need no unlock secret | The app's settings on the device | No |
+| How many free sessions were used, and when the last one ended | The iOS Keychain, this device only | No |
+| Small preferences: setup step, rating prompt state, trial reminder choice, which hosts need no unlock secret | The app's settings on the device | No |
 
 The Documents folder is private to the app, but iOS includes it in your own
 iCloud or Finder backup of the device. Those backups are yours and Apple's to
@@ -36,19 +37,27 @@ Deleting the app removes its local files. Keychain entries may persist under
 iOS's Keychain rules. There is no backup on our side to delete, because we never
 received a copy. Purchase history remains associated with your Apple Account.
 
-## Trial and purchases
+## Free sessions and purchases
 
-The app uses Apple's StoreKit to load localized prices, start the free trial,
-purchase the one-time unlock, and restore purchases. StoreKit contacts Apple;
+Free sessions are counted on your device. The count holds a number and a time,
+nothing about which machine you used, and it stays in the Keychain if you delete
+the app.
+
+The app uses Apple's StoreKit to load localized prices, purchase the one-time unlock, and restore purchases. StoreKit contacts Apple;
 payment information is handled by Apple and is never available to the developer.
 The app checks Apple's signed purchase history locally to determine access,
 including continued access for existing customers. It sends no terminal content,
 host configuration, snippets, or unlock secrets with purchase requests.
 
+## Camera
+
+The camera is used only while you scan the code your computer shows. Frames are
+read on the device and are never stored or sent. You can type the address instead.
+
 ## Notifications and the rating prompt
 
-If you allow notifications, the app schedules reminders before your free trial
-ends. They are scheduled on the device by iOS. There is no push server and
+If you started a free trial in an earlier version and allowed notifications, the
+app schedules reminders before it ends. They are scheduled on the device by iOS. There is no push server and
 nothing is sent to the developer.
 
 After a few sessions the app may ask iOS to show Apple's standard rating prompt.
