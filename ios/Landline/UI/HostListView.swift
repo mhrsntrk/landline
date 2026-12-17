@@ -366,6 +366,7 @@ struct HostListView: View {
                             now: now,
                             waiting: activity.count(for: host),
                             silence: silence(for: host),
+                            status: activity.status[host.id],
                             dense: isSidebar)
                         .background { extentReporter }
                 }
@@ -562,6 +563,8 @@ private struct HostRow: View {
     /// Sessions on this host waiting on their user (`HostActivity`).
     var waiting: Int = 0
     var silence = SilenceContext()
+    /// Uptime, load and disk, when the host answered for them.
+    var status: HostStatus?
 
     private var level: StatusSquare.Level { diagnosis.level }
     /// The sidebar column, at roughly two thirds of the width the same row gets
@@ -578,6 +581,15 @@ private struct HostRow: View {
                 nameLine
                 endpointLine
                 if dense { denseFlags }
+                if diagnosis == .reachable, let status, let summary = status.summary {
+                    // Measured facts, so the micro scale; disk turns amber
+                    // under a tenth free, the one number here that ends a day.
+                    MicroLabel(summary, color: status.diskLow ? Theme.warn : Theme.inkMuted)
+                        .llMeasuredColumn()
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .accessibilityLabel(Text(summary.replacingOccurrences(of: " / ", with: ", ").lowercased()))
+                }
                 if waiting > 0 {
                     // Never the program's text here: a host behind Face ID
                     // shows that something is waiting, not what it said.
@@ -1277,6 +1289,23 @@ enum DemoSeed {
         return [first.id: 1]
         #else
         return nil
+        #endif
+    }
+
+    static func scriptedStatus(for hosts: [Host]) -> [UUID: HostStatus] {
+        #if DEBUG
+        guard mode != nil, !seedsLiveHost else { return [:] }
+        let samples = [
+            HostStatus(uptimeSecs: 4 * 86_400, load1: 0.42, cores: 10,
+                       diskFreeBytes: 280_000_000_000, diskTotalBytes: 994_000_000_000, sleepMinutes: 0),
+            HostStatus(uptimeSecs: 3 * 3_600, load1: 2.1, cores: 8,
+                       diskFreeBytes: 21_000_000_000, diskTotalBytes: 494_000_000_000, sleepMinutes: 10),
+        ]
+        var result: [UUID: HostStatus] = [:]
+        for (host, sample) in zip(hosts, samples) { result[host.id] = sample }
+        return result
+        #else
+        return [:]
         #endif
     }
 

@@ -31,6 +31,8 @@ final class HostActivity {
     /// Per host: how many sessions are waiting on their user. Absent when the
     /// host was not asked or did not answer.
     private(set) var waiting: [UUID: Int] = [:]
+    /// Per host: uptime, load and disk, from the same round of asking.
+    private(set) var status: [UUID: HostStatus] = [:]
 
     private let api = HostAPI()
 
@@ -44,6 +46,7 @@ final class HostActivity {
     func refresh(_ hosts: [Host], isReachable: (Host) -> Bool) {
         if let scripted = DemoSeed.scriptedWaiting(for: hosts) {
             waiting = scripted
+            status = DemoSeed.scriptedStatus(for: hosts)
             return
         }
         for host in hosts where isReachable(host) && Self.mayAsk(host) {
@@ -56,6 +59,16 @@ final class HostActivity {
                     AttentionNotices.markSeen(host, sessions: sessions)
                 } catch {
                     waiting[host.id] = nil
+                }
+                // Same token, so no second unlock; an older daemon answers 404
+                // and the row simply has no health line.
+                if let answer = try? await api.status(on: host, secret: secret) {
+                    status[host.id] = answer
+                    if let minutes = answer.sleepMinutes {
+                        HostFacts.update(host.id) { $0.sleepMinutes = minutes }
+                    }
+                } else {
+                    status[host.id] = nil
                 }
             }
         }

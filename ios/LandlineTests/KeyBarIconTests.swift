@@ -67,7 +67,7 @@ final class KeyBarIconTests: XCTestCase {
         for entry in KeyBarCatalog.all {
             let icon = KeyBarKey(catalogID: entry.id).resolved?.icon
             switch entry.action {
-            case .attachFile, .insertSnippet:
+            case .attachFile, .insertSnippet, .find:
                 XCTAssertNotNil(icon, "\(entry.id) opens something and should wear an icon")
             case .send, .latchCtrl, .latchAlt, .latchLeader, .paste:
                 XCTAssertNil(icon, "\(entry.id) should print its label")

@@ -839,6 +839,26 @@ final class TerminalController {
 
     /// The edit menu's Paste. The screen owns the connection, so it owns this.
     var onPaste: (() -> Void)?
+    /// ⌘F on a hardware keyboard.
+    var onFind: (() -> Void)?
+
+    /// See `LandlineTerminalView.tapMovesInTmux`.
+    var tapMovesInTmux = false {
+        didSet { (terminalView as? LandlineTerminalView)?.tapMovesInTmux = tapMovesInTmux }
+    }
+
+    /// Searches what this phone holds and selects the match. Returns where the
+    /// match is among all of them, `(0, 0)` for none.
+    @discardableResult
+    func find(_ term: String, forward: Bool) -> (index: Int, total: Int) {
+        guard let view = terminalView, !term.isEmpty else { return (0, 0) }
+        let options = SearchOptions()
+        let found = forward ? view.findNext(term, options: options) : view.findPrevious(term, options: options)
+        guard found else { return (0, view.searchMatchSummary(term, options: options).total) }
+        return view.searchMatchSummary(term, options: options)
+    }
+
+    func endFind() { terminalView?.selection?.selectNone() }
 
     /// Undoes the swipe scroller's wheel-ups. Set by the representable, which
     /// owns the gesture. See `TerminalSwipeScroller.rewind()`.
@@ -957,6 +977,8 @@ final class TerminalController {
     func attach(to view: TerminalView) {
         terminalView = view
         (view as? LandlineTerminalView)?.onPaste = { [weak self] in self?.onPaste?() }
+        (view as? LandlineTerminalView)?.onFind = { [weak self] in self?.onFind?() }
+        (view as? LandlineTerminalView)?.tapMovesInTmux = tapMovesInTmux
         if coalescing { startLink() }
         if measuring { probe.start() }
     }
@@ -1880,6 +1902,62 @@ final class LandlineTerminalView: TerminalView {
         onPaste()
     }
 
+    /// Where ⌘F goes on a hardware keyboard.
+    var onFind: (() -> Void)?
+
+    override var keyCommands: [UIKeyCommand]? {
+        let find = UIKeyCommand(title: "Find", action: #selector(findCommand),
+                                input: "f", modifierFlags: .command)
+        // ⌘F is also the system's Find, which would otherwise win.
+        find.wantsPriorityOverSystemBehavior = true
+        return (super.keyCommands ?? []) + [find]
+    }
+
+    @objc private func findCommand() { onFind?() }
+
+    // MARK: Tap to move the cursor
+
+    private lazy var moveTap: UITapGestureRecognizer = {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(moveCursor(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = moveTapDelegate
+        return tap
+    }()
+    private lazy var moveTapDelegate = MoveTapDelegate(view: self)
+    /// tmux keeps the phone in the alternate screen for the whole session, so
+    /// there the alternate screen is not a sign of a full-screen program.
+    var tapMovesInTmux = false
+    /// Only a tap on a terminal that already had the keyboard: the first tap
+    /// is SwiftTerm's, and brings the keyboard up.
+    fileprivate var hadKeyboard = false
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, moveTap.view == nil { addGestureRecognizer(moveTap) }
+    }
+
+    @objc private func moveCursor(_ gesture: UITapGestureRecognizer) {
+        let terminal = getTerminal()
+        // Under tmux the phone sees tmux's own alternate screen and, with
+        // `mouse on`, tmux's mouse mode, whatever runs inside; tmux takes the
+        // tap as a pane click, which at a prompt changes nothing.
+        guard gesture.state == .ended, hadKeyboard,
+              tapMovesInTmux || (!terminal.isCurrentBufferAlternate && terminal.mouseMode == .off),
+              selection?.active != true,
+              // Scrolled back, the cursor's row is not where it is drawn.
+              contentOffset.y >= contentSize.height - bounds.height - 1,
+              terminal.rows > 0, terminal.cols > 0, bounds.width > 0 else { return }
+        let point = gesture.location(in: self)
+        let col = Int((point.x - contentOffset.x) / (bounds.width / CGFloat(terminal.cols)))
+        let row = Int((point.y - contentOffset.y) / (bounds.height / CGFloat(terminal.rows)))
+        let cursor = terminal.getCursorLocation()
+        let text = terminal.getLine(row: cursor.y)?.translateToString(trimRight: true) ?? ""
+        guard let bytes = TapToMove.arrows(cursorCol: cursor.x, tapCol: col, onCursorRow: row == cursor.y,
+                                           lineEnd: text.count, applicationCursor: terminal.applicationCursor)
+        else { return }
+        send(source: terminal, data: bytes[...])
+    }
+
     override func windowCommand(
         source: Terminal,
         command: Terminal.WindowManipulationCommand
@@ -1894,6 +1972,25 @@ final class LandlineTerminalView: TerminalView {
             return super.windowCommand(source: source, command: command)
         }
     }
+}
+
+/// Lets the cursor tap run alongside SwiftTerm's own taps, and notes whether
+/// the keyboard was already up when the finger came down.
+///
+/// Under tmux, a tap inside a full-screen program on the cursor's own row sends
+/// it left or right arrows too. That is the price of tmux hiding which program
+/// is in front; left and right on one row are the gentlest keys there are.
+private final class MoveTapDelegate: NSObject, UIGestureRecognizerDelegate {
+    weak var view: LandlineTerminalView?
+    init(view: LandlineTerminalView) { self.view = view }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        view?.hadKeyboard = view?.isFirstResponder ?? false
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
 // MARK: - SwiftTermView

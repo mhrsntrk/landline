@@ -174,6 +174,10 @@ one-command answer.
 - **Files back from the host.** `landlined send report.pdf` offers a file; the phone shows a band
   and opens it. The path never leaves the host: an offer is created by a local process and fetched
   by an id, so this is a hand-off and not a remote filesystem.
+- **Fix a config file from the phone.** `landlined edit /etc/hosts` (with `sudo` where it needs it)
+  opens that one file in a plain text editor on the phone: no smart quotes, a TAB key, line endings
+  kept. Save writes it back on the host; cancel leaves it alone. It exits 1 on cancel, so it works
+  as `$EDITOR` for `git commit` and friends.
 - **It reconnects.** Ping and pong both matter now: a socket that stops answering is dropped and
   reattached with backoff, which is the failure a phone actually has when it crosses between
   cellular and wifi. The session lives on the daemon, so a reconnect resumes it.
@@ -251,6 +255,7 @@ The config file is written with mode `0600` on Unix.
 | `landlined sessions list` | List live and detached sessions. |
 | `landlined sessions kill <id>` | Terminate one session. |
 | `landlined send <path>` | Offer a file to the phone. Registers the path; the app fetches it and the file is never moved or deleted. |
+| `landlined edit <path>` | Edit one text file (UTF-8, up to 1 MiB) on the phone and write it back here. Blocks until saved (exit 0) or cancelled (exit 1). |
 
 Downloads come in two forms. The plain `landlined-<target>` binaries are what `install.sh` and
 the Homebrew bottle use, and neither attaches a quarantine attribute. The `.zip` next to them is

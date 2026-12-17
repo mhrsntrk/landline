@@ -195,6 +195,39 @@ actor HostAPI {
                            host: host, secret: secret, tolerating404: true)
     }
 
+    // MARK: Status
+
+    /// Uptime, load and disk. Throws on a daemon too old to serve it.
+    func status(on host: Host, secret: String) async throws -> HostStatus {
+        try await get(HostStatus.self, path: "/v1/status", host: host, secret: secret)
+    }
+
+    // MARK: Edits
+
+    /// Files `landlined edit` is waiting on, newest first.
+    func edits(on host: Host, secret: String) async throws -> [HostEdit] {
+        try await get([HostEdit].self, path: "/v1/edits", host: host, secret: secret)
+    }
+
+    /// The file's text, exactly as the host read it.
+    func editText(id: String, on host: Host, secret: String) async throws -> String {
+        let body = try await send(method: "GET", path: "/v1/edits/\(id)", host: host, secret: secret)
+        guard let text = String(data: body, encoding: .utf8) else { throw UploadError.server(status: 200) }
+        return text
+    }
+
+    /// Saves: the host writes `text` to the file and the command returns.
+    func saveEdit(id: String, text: String, on host: Host, secret: String) async throws {
+        _ = try await send(method: "PUT", path: "/v1/edits/\(id)", host: host, secret: secret,
+                           body: Data(text.utf8))
+    }
+
+    /// Cancels: the file is left as it was. Gone is fine.
+    func cancelEdit(id: String, on host: Host, secret: String) async throws {
+        _ = try await send(method: "DELETE", path: "/v1/edits/\(id)", host: host, secret: secret,
+                           tolerating404: true)
+    }
+
     // MARK: Plumbing
 
     private func get<T: Decodable>(
@@ -215,16 +248,17 @@ actor HostAPI {
         path: String,
         host: Host,
         secret: String,
-        tolerating404: Bool = false
+        tolerating404: Bool = false,
+        body: Data? = nil
     ) async throws -> Data {
         var grant = try await token(for: host, secret: secret, forceRefresh: false)
         do {
             return try await request(method: method, path: path, host: host,
-                                     grant: grant, tolerating404: tolerating404)
+                                     grant: grant, tolerating404: tolerating404, body: body)
         } catch UploadError.server(status: 401) {
             grant = try await token(for: host, secret: secret, forceRefresh: true)
             return try await request(method: method, path: path, host: host,
-                                     grant: grant, tolerating404: tolerating404)
+                                     grant: grant, tolerating404: tolerating404, body: body)
         }
     }
 
@@ -233,10 +267,15 @@ actor HostAPI {
         path: String,
         host: Host,
         grant: Grant,
-        tolerating404: Bool
+        tolerating404: Bool,
+        body: Data? = nil
     ) async throws -> Data {
         var request = URLRequest(url: host.apiURL(path: path))
         request.httpMethod = method
+        if let body {
+            request.httpBody = body
+            request.setValue("text/plain; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        }
         request.timeoutInterval = 60
         request.setValue("Bearer \(grant.token)", forHTTPHeaderField: "Authorization")
 
@@ -431,6 +470,44 @@ struct HostSession: Decodable, Identifiable, Hashable {
     var shellLabel: String { (shell as NSString).lastPathComponent }
 
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(createdAt)) }
+}
+
+/// How a machine is doing, as `GET /v1/status` reports it. Every field may be
+/// missing.
+struct HostStatus: Decodable, Equatable {
+    var uptimeSecs: Int?
+    var load1: Double?
+    var cores: Int?
+    var diskFreeBytes: Int64?
+    var diskTotalBytes: Int64?
+    var sleepMinutes: Int?
+
+    /// One line for the host list: `UP 4D / LOAD 0.4 OF 10 / 280 GB FREE`.
+    var summary: String? {
+        var parts: [String] = []
+        if let uptimeSecs { parts.append("UP " + Self.duration(uptimeSecs)) }
+        if let load1 {
+            let load = String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), load1)
+            parts.append(cores.map { "LOAD \(load) OF \($0)" } ?? "LOAD \(load)")
+        }
+        if let diskFreeBytes {
+            parts.append(ByteCountFormatter.string(fromByteCount: diskFreeBytes, countStyle: .file).uppercased() + " FREE")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " / ")
+    }
+
+    /// Under a tenth of the disk free.
+    var diskLow: Bool {
+        guard let diskFreeBytes, let diskTotalBytes, diskTotalBytes > 0 else { return false }
+        return Double(diskFreeBytes) / Double(diskTotalBytes) < 0.1
+    }
+
+    static func duration(_ seconds: Int) -> String {
+        let days = seconds / 86_400, hours = seconds / 3_600, minutes = seconds / 60
+        if days > 0 { return "\(days)D" }
+        if hours > 0 { return "\(hours)H" }
+        return "\(max(minutes, 1))M"
+    }
 }
 
 /// One file the host has offered, as `GET /v1/outbox` reports it.
