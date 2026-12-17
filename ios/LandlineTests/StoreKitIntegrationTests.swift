@@ -12,7 +12,7 @@ import XCTest
         defer { session.clearTransactions() }
         let purchases = Purchases(access: LandlineAccess())
         await purchases.reload()
-        XCTAssertTrue(purchases.canStartTrial, purchases.message ?? "Trial unavailable")
+        XCTAssertTrue(purchases.canUnlock, purchases.message ?? "Unlock unavailable")
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         for size in [CGSize(width: 390, height: 844), CGSize(width: 768, height: 1024)] {
             let window = UIWindow(windowScene: scene)
@@ -48,12 +48,14 @@ import XCTest
     func testStoreKitTrialCanBeRestoredWithoutRestartingTheClock() async throws {
         let session = try session()
         defer { session.clearTransactions() }
-        let purchases = Purchases(access: LandlineAccess(), client: StoreKitPurchaseClient())
+        let client = StoreKitPurchaseClient()
+        let purchases = Purchases(access: LandlineAccess(), client: client)
         purchases.start()
         defer { purchases.stop() }
         await purchases.reload()
-        XCTAssertTrue(purchases.canStartTrial)
-        await purchases.startTrial()
+        // The app no longer offers this. People who started one keep it.
+        _ = try await client.purchase(LandlineProducts.trial)
+        await purchases.refresh()
         let start = try XCTUnwrap(
             purchases.access.entitlements?.trialStartedAt, purchases.message ?? "No trial message")
         XCTAssertTrue(purchases.access.hasFullAccess())
@@ -63,7 +65,6 @@ import XCTest
         await restored.reload()
         await restored.restore()
         XCTAssertEqual(restored.access.entitlements?.trialStartedAt, start)
-        XCTAssertFalse(restored.canStartTrial)
         XCTAssertEqual(session.allTransactions().count, 1)
     }
 

@@ -1,4 +1,30 @@
-# Seven-day trial and one-time unlock
+# Free sessions and one-time unlock
+
+## From 1.7: five free sessions
+
+Requested December 17, 2026. The free trial is replaced by 5 free sessions, then
+the same one-time unlock. Rules live in `ios/Landline/Model/FreeSessions.swift`.
+
+- A session counts after 60 seconds live, added up across short visits. Coming back within 30 minutes of the
+  end of a counted session is the same session.
+- The count decides who may open a terminal. It never closes one in progress.
+- The count and the time of the last session are stored in the Keychain, this
+  device only, so a reinstall does not reset them. An unreadable record counts
+  as a new user. There is no server-side check.
+- Free sessions do not wait for StoreKit, so a failed receipt or an offline
+  first launch no longer blocks a new user.
+- The app no longer offers the `trial7days` product. Its transactions are still
+  read: a trial started in 1.1 to 1.6 runs its 168 hours, with its reminders.
+  Someone whose trial already ended gets the 5 free sessions too.
+- Existing customers (original build below 19) are unaffected.
+
+At release: publish `docs/PRIVACY.md`, push the listing text, and take
+`trial7days` off sale only once 1.7 is live, because 1.6 still sells it.
+
+## 1.1 to 1.6: the seven-day trial
+
+Kept as the record of what those versions do. Trial wording below does not
+describe 1.7.
 
 Requested September 17, 2026: free download, seven days of full access, then an
 optional **$2.99 USD one-time unlock**, using Nonna's purchase model. No subscription,
@@ -49,7 +75,9 @@ Local source files: [version listing](localizations.json),
   Both compact navigation and split-view terminals use the same access gate.
 - StoreKit's verified history supplies access after relaunch and while offline.
   A transient refresh error retains the last verified in-memory state. A failed
-  initial verification grants no access. Cancellation and pending approval grant
+  initial verification grants no access. If only Apple's app receipt cannot be
+  read, the free trial can still start, but the paid unlock stays hidden until
+  the receipt is verified, so an earlier buyer is never charged twice. Cancellation and pending approval grant
   nothing; a verified completion unlocks, and refund updates revoke the purchase.
 - Restore purchases is available in the offer and Settings > Trial & purchase.
   No developer account, billing server, or telemetry is introduced.

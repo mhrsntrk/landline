@@ -68,7 +68,7 @@ struct SettingsView: View {
             Hairline()
             scrollSpeed
             Hairline()
-            SummaryRow(label: "TRIAL & PURCHASE", value: "VIEW", detail: nil) {
+            SummaryRow(label: "PURCHASE", value: "VIEW", detail: nil) {
                 route = .purchase
             }
             Hairline()

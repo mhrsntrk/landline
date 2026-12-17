@@ -61,6 +61,19 @@ struct RootView: View {
                     insets: insets)
         }
         .background(HingeProbe(observer: hinge).accessibilityHidden(true))
+        .onOpenURL { IntentRouter.shared.pendingLink = SetupLink.hostname(from: $0.absoluteString) }
+        // A scanned code, from the camera app or anywhere else that can open a
+        // link. Here and not on the list, which a pushed terminal covers.
+        // Asked about, because a web page can open one too.
+        .alert("Add this computer?", isPresented: .init(
+            get: { IntentRouter.shared.pendingLink != nil },
+            set: { if !$0 { IntentRouter.shared.pendingLink = nil } }
+        ), presenting: IntentRouter.shared.pendingLink) { hostname in
+            Button("Add and connect") { addScanned(hostname) }
+            Button("Cancel", role: .cancel) {}
+        } message: { hostname in
+            Text("\(hostname)\n\nOnly continue if you just scanned this on your own computer.")
+        }
         // A flag left from a run that ended before the prompt went out would
         // never change again, so `onChange` would never fire. Drop it; the
         // next good session sets it afresh.
@@ -82,6 +95,24 @@ struct RootView: View {
                 requestReview()
             }
         }
+    }
+
+    private func addScanned(_ hostname: String) {
+        if let known = store.hosts.first(where: { $0.hostname.lowercased() == hostname }) {
+            IntentRouter.shared.pendingHostID = known.id
+            return
+        }
+        // On a first run the guide takes over: it checks the computer, says
+        // what is missing, and adds it when it answers.
+        if store.hosts.isEmpty {
+            UserDefaults.standard.set(hostname, forKey: SetupStep.addressKey)
+            UserDefaults.standard.set(SetupStep.connect.rawValue, forKey: SetupStep.key)
+            return
+        }
+        let host = Host(name: SetupProbe.shortName(hostname), hostname: hostname)
+        store.add(host)
+        // The list opens it, as it does for a Shortcut, so one path decides how.
+        IntentRouter.shared.pendingHostID = host.id
     }
 
     private func content(_ mode: NavigationMode, insets: EdgeInsets) -> some View {
@@ -338,8 +369,12 @@ struct DetailPlaceholderView: View {
             GeometryReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        header
-                        if hasHosts { next } else { setup }
+                        if hasHosts {
+                            header
+                            next
+                        } else {
+                            SetupGuideView(onFound: onFound)
+                        }
                     }
                     // A measured block, not a stretched one. Prose set across
                     // 1000pt is unreadable whatever the face, and a drawing has
@@ -381,10 +416,9 @@ struct DetailPlaceholderView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
-            MicroLabel("NO SESSION")
             Text("LANDLINE")
                 .llTitle()
-                .padding(.top, Theme.Metric.grid * 2)
+                .fixedSize(horizontal: false, vertical: true)
             // The one tick scale on this screen, marking the block as the
             // primary region the way the index's scale marks the index. Short
             // on purpose: run edge to edge it stops being a scale mark and
@@ -393,10 +427,6 @@ struct DetailPlaceholderView: View {
             TickScale(edge: .horizontal)
                 .frame(width: Theme.Metric.tickSpacing * 8, alignment: .leading)
                 .padding(.top, Theme.Metric.grid * 3)
-            proseText("A real terminal on the machines you already own, reached over your own tailnet. No hosted service, no account, no open port.")
-                .llProse()
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, Theme.Metric.grid * 4)
         }
     }
 
@@ -404,17 +434,12 @@ struct DetailPlaceholderView: View {
         VStack(alignment: .leading, spacing: 0) {
             Hairline().padding(.top, Theme.Metric.grid * 6)
             step(label: "SELECT",
-                 text: "Choose a machine in the index. Landline attaches to the session it left running there, or starts one.")
+                 text: "Choose a computer from the list.")
             Hairline()
             step(label: "KEEP",
-                 text: "The session outlives the connection. Switch machines, lock the iPad, change networks: the shell on the far end keeps running.")
+                 text: "Switch computers, lock the iPad, change networks. Your session keeps running.")
             Hairline()
         }
-    }
-
-    private var setup: some View {
-        SetupGuideView(onFound: onFound)
-            .padding(.top, Theme.Metric.grid * 6)
     }
 
     private func step(label: String, text: String) -> some View {

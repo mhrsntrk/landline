@@ -42,6 +42,11 @@ struct TerminalScreen: View {
     /// Time this screen has spent with a live shell, for `RatingPrompt`.
     @State private var liveSince: Date?
     @State private var liveTotal: TimeInterval = 0
+    /// Let in on a free session. Dropped when the app comes back from the
+    /// background with none left.
+    @State private var admitted = false
+    /// Live time up to here has been reported to the free session count.
+    @State private var freeSince: Date?
     /// This screen saw NEED_UNLOCK. A secret typed at that prompt is never
     /// stored, so such a host must not be remembered as needing none.
     @State private var askedForUnlock = false
@@ -133,12 +138,18 @@ struct TerminalScreen: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            if purchases.access.hasFullAccess(at: context.date) {
+            if mayUse(at: context.date) {
                 terminalContent
             } else {
-                PurchaseScreen(indexColumn: indexColumn)
+                PurchaseScreen(indexColumn: indexColumn, hostName: liveHost.displayName)
             }
         }
+    }
+
+    /// A terminal let in on a free session stays open: the count decides who
+    /// comes in, never who is thrown out.
+    private func mayUse(at now: Date = .now) -> Bool {
+        admitted || purchases.canConnect(at: now)
     }
 
     private var terminalContent: some View {
@@ -178,7 +189,7 @@ struct TerminalScreen: View {
             let live = closeLiveSpan()
             if !DemoSeed.isActive {
                 RatingPrompt().recordSession(liveFor: live,
-                                             hasAccess: purchases.access.status().hasFullAccess)
+                                             hasAccess: purchases.access.hasFullAccess() || purchases.free.remaining > 0)
             }
             // Both objects are stored in `@State` on this view *and* hold
             // closures that captured it, so each retains itself through its own
@@ -210,8 +221,10 @@ struct TerminalScreen: View {
                 // DETACH, so this is only a courtesy that lets the daemon free
                 // the socket a few seconds earlier. Correctness never depends
                 // on it — the session id in the store is what resumes.
+                closeLiveSpan()
                 connection.disconnect(sendDetach: true)
             case .active:
+                if !isLive { admitted = purchases.free.canOpen() }
                 systemIsLight = SystemAppearance.isLight
                 controller.apply(palette: palette)
                 // Re-asserted on the way back in for the same reason the palette
@@ -239,6 +252,7 @@ struct TerminalScreen: View {
         // one case it exists for. A push would be better and the protocol has
         // no room for one: version 1 is frozen.
         .task(id: isLive) { await pollOffers() }
+        .task(id: isLive) { await countFreeSession() }
         .modifier(AttachmentPickers(
             attachSourceShowing: $attachSourceShowing,
             photoPickerShowing: $photoPickerShowing,
@@ -685,7 +699,7 @@ struct TerminalScreen: View {
     private static let pickedFileCeiling = 26_214_400
 
     private func send(_ attachment: Attachment) {
-        guard purchases.access.hasFullAccess() else { return }
+        guard mayUse() else { return }
         upload = .sending(name: attachment.filename, bytes: attachment.data.count)
         let target = liveHost
         // The same secret the shell handshake uses. A host with no unlock sends
@@ -1017,10 +1031,32 @@ struct TerminalScreen: View {
         if DemoSeed.armsLeader { latches.leader = true }
     }
 
+    /// Reports live time to the free session count while there is any.
+    private func countFreeSession() async {
+        guard isLive, !DemoSeed.isActive, !purchases.access.hasFullAccess() else { return }
+        admitted = true
+        freeSince = Date()
+        while !Task.isCancelled, isLive {
+            try? await Task.sleep(for: .seconds(10))
+            guard !Task.isCancelled else { return }
+            reportFreeTime()
+        }
+    }
+
+    private func reportFreeTime() {
+        guard let since = freeSince, !purchases.access.hasFullAccess() else { return }
+        let now = Date()
+        freeSince = now
+        // Capped at little more than one tick, so a clock change is not a session.
+        purchases.free.live(for: min(now.timeIntervalSince(since), 15), at: now)
+    }
+
     /// Folds any open live span into the total and returns the total.
     @discardableResult
     private func closeLiveSpan() -> TimeInterval {
         if let since = liveSince {
+            reportFreeTime()
+            freeSince = nil
             liveTotal += Date().timeIntervalSince(since)
             liveSince = nil
         }
@@ -1119,7 +1155,7 @@ struct TerminalScreen: View {
     }
 
     private func reconnect() {
-        guard purchases.access.hasFullAccess() else { return }
+        guard mayUse() else { return }
         // An explicit reconnect also retries an HTTP refusal from the old link.
         api = HostAPI()
         triedKeychainSecret = false
@@ -1159,7 +1195,7 @@ struct TerminalScreen: View {
     /// unchanged (asserted in `LatchStateTests`), so skipping the call when none
     /// is armed is behaviour-preserving by construction.
     private func sendUserInput(_ data: Data) {
-        guard purchases.access.hasFullAccess() else { return }
+        guard mayUse() else { return }
         guard !data.isEmpty else { return }
         let out: [UInt8]
         if latches.isAnyArmed {

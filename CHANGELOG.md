@@ -9,6 +9,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Daemon: `doctor` and `install.sh` end with a QR code of this machine's address, and
+  `landlined qr` shows it on its own. The code carries a name and grants nothing.
+- iOS: scan that code from the app, or with the Camera app. A link from outside the app is asked
+  about before anything is saved, and only `.ts.net` names are accepted.
+- iOS: setup is now four steps, one at a time, that check what they can: whether Tailscale is on
+  here, and whether the computer answers. The step survives leaving the app.
+- iOS: a setup prompt to hand to a coding agent on the computer.
 - iOS 1.6: a PST key that pastes the clipboard in one tap, on the default key bar and in the
   catalog. Pastes go out as one bracketed chunk with any end marker inside the clipboard removed.
 - iOS 1.6: a RATE LANDLINE row in Settings that opens the App Store review sheet, and the
@@ -17,9 +24,25 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Daemon: on a Mac where Tailscale is the app and `tailscale` is not on the PATH, `install` could
+  not allow the owner or turn on serve, and `doctor` failed five checks and printed no address. The
+  CLI inside the app is used now.
+- Daemon: `landlined install` can be run again to finish a setup started before Tailscale was ready,
+  and a machine that is not signed in is no longer reported as tagged.
+- iOS: when Apple's app receipt could not be read, neither the trial nor the unlock could be tapped.
+  Free sessions do not depend on it, and there is always a TRY AGAIN.
 - iOS 1.6: paste did nothing in tmux with mouse mode on. Swipe-up scrolling sent wheel-ups that
   put tmux in copy mode, which ate the paste; every paste path now sends the matching wheel-downs
   first.
+
+### Changed
+
+- iOS: the seven-day trial is replaced by 5 free sessions. A session counts after a minute
+  connected, and coming back within 30 minutes is the same one. A running trial runs to its end.
+- Daemon: `doctor` ends with the bare address to type on the phone, or the one thing to fix first.
+- `install.sh` finishes the setup itself instead of printing the next commands.
+- iOS: shorter setup guide, purchase screen and error text. The purchase banner waits until there is
+  a computer to reach, and a computer added by the guide is named `macbook`, not its full address.
 
 ## [0.5.0] - 2026-11-19
 

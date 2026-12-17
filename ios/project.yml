@@ -47,6 +47,10 @@ targets:
           - JetBrainsMonoNerdFontMono-Bold.ttf
         UILaunchScreen: {}
         NSFaceIDUsageDescription: "Unlock your hosts."
+        NSCameraUsageDescription: "Scan the code on your computer's screen to add it. Nothing is recorded."
+        CFBundleURLTypes:
+          - CFBundleURLName: com.landlineclient.app
+            CFBundleURLSchemes: [landline]
         UISupportedInterfaceOrientations~iphone:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

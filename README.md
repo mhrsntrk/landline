@@ -4,7 +4,7 @@
 
 A fixed, private, direct line to every machine you own. Terminal on your iPhone, over your own tailnet.
 
-**[Get Landline on the App Store](https://apps.apple.com/app/id6808344753)**: free for seven days, then
+**[Get Landline on the App Store](https://apps.apple.com/app/id6808344753)**: your first 5 sessions are free, then
 $6.99 once. No subscription. The daemon is free and MIT licensed.
 
 [![ci](https://img.shields.io/github/actions/workflow/status/mhrsntrk/landline/ci.yml?branch=main&label=ci)](https://github.com/mhrsntrk/landline/actions/workflows/ci.yml)
@@ -56,18 +56,18 @@ no certificate pinning code anywhere in the client.
 
 ## Quickstart
 
-### Trial and purchase
+### Free sessions and purchase
 
-Version 1.1 introduces a free download and a seven-day trial of every terminal
-feature, followed by an optional one-time unlock: **$6.99 USD** from version 1.5, $2.99
-USD before it. Prices in other
+From version 1.7 the download is free and so are your first **5 sessions**, with
+every terminal feature. A session counts after a minute connected, and coming
+back within 30 minutes is the same session, so a setup that fails costs nothing.
+
+After that, connecting needs a one-time unlock: **$6.99 USD**. Prices in other
 regions come from the App Store. There is no subscription or automatic charge.
-The trial starts when you choose **Start 7-day free trial**, not when you install.
-
-After expiry, terminal connections require the unlock. Your hosts, settings and
-snippets stay saved; remote sessions detach without being killed and follow the
-daemon's usual idle timeout. Existing App Store users retain full access.
-Restore purchases is available under **Settings > Trial & purchase**.
+A session in progress is never cut off, and your hosts, settings and snippets
+stay saved. Existing App Store users retain full access, and a seven-day trial
+started in an earlier version runs to its end. Restore purchases is available
+under **Settings > Purchase**.
 
 The daemon remains free and MIT licensed. For local purchase testing, use the
 **Landline StoreKit** Xcode scheme. See [purchase setup](appstore/purchases.md)
@@ -89,7 +89,7 @@ macOS installs pour a Homebrew bottle, so no Xcode Command Line Tools are needed
 ever reports that yours are too outdated, it means no bottle matched your macOS version and
 architecture; `install.sh` above works regardless.
 
-Then, on every host:
+`install.sh` also runs the next two commands for you. With Homebrew, run them on every host:
 
 ```sh
 landlined install    # launchd, systemd user unit, or scheduled task at logon
@@ -120,6 +120,16 @@ admin socket     ok
 allowed_logins   ok (1 login(s))
 file inbox       ok (/Users/you/.landline/inbox (max 25 MiB))
 app url          ok (wss://macbook.tail1a2b3.ts.net/v1/shell)
+
+Ready.
+
+Scan this with Landline on your phone:
+
+  (a QR code)
+
+Or type this address:
+
+    macbook.tail1a2b3.ts.net
 ```
 
 `doctor` exits nonzero if any check fails, and every failure line carries the command that fixes it.
@@ -130,7 +140,7 @@ one-command answer.
 
 1. Install Tailscale and sign in to the same tailnet.
 2. Install [Landline from the App Store](https://apps.apple.com/app/id6808344753), or build it yourself (see below).
-3. Add a host: paste the hostname from the `app url` line, for example
+3. Add a host: type the address `doctor` printed, for example
    `macbook.tail1a2b3.ts.net`. Port 443, TLS on.
 4. Tap it. You get a shell.
 
