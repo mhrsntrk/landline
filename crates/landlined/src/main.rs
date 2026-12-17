@@ -10,11 +10,13 @@ mod config;
 mod doctor;
 mod files;
 mod install;
+mod pair;
 mod pty;
 mod ring;
 mod server;
 mod session;
 mod setup;
+mod tailscale;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -42,6 +44,8 @@ enum Cmd {
     Status,
     /// Diagnose connectivity: tailscaled, MagicDNS, HTTPS certs, serve mapping, listener
     Doctor,
+    /// Show the code the phone scans to add this machine
+    Qr,
     /// Manage detached sessions
     Sessions {
         #[command(subcommand)]
@@ -101,6 +105,7 @@ fn main() -> Result<()> {
             let cfg = config::Config::load()?;
             doctor::run(&cfg)
         }
+        Cmd::Qr => doctor::qr(),
         Cmd::Sessions { cmd } => {
             let cfg = config::Config::load()?;
             let op = match cmd {

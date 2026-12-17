@@ -6,8 +6,6 @@
 //! `landlined install` now does both when it safely can, and says exactly what
 //! it did, and what it left alone and why.
 
-use std::process::Command;
-
 use crate::config::Config;
 use crate::doctor;
 
@@ -42,36 +40,43 @@ pub fn owner_login(status: &serde_json::Value) -> Option<String> {
 /// Add this machine's owner to an empty allowlist.
 ///
 /// Only when the list is empty: a list someone has written is theirs, and
-/// appending to it on every `install` would quietly undo a removal.
-pub fn ensure_allowed_login(cfg: &mut Config) -> anyhow::Result<()> {
+/// appending to it on every `install` would quietly undo a removal. Returns
+/// whether a login was added, because a running daemon has to reread it.
+pub fn ensure_allowed_login(cfg: &mut Config) -> anyhow::Result<bool> {
     if !cfg.allowed_logins.is_empty() {
         println!(
             "allowed_logins already set ({}); left unchanged",
             cfg.allowed_logins.join(", ")
         );
-        return Ok(());
+        return Ok(false);
     }
     let status = match doctor::tailscale_status_json() {
         Ok(status) => status,
         Err(err) => {
             println!("could not read your tailnet login ({err})");
             println!("  allow yourself once Tailscale is running: landlined allow");
-            return Ok(());
+            return Ok(false);
         }
     };
+    if status["BackendState"].as_str() == Some("NeedsLogin") {
+        println!("Tailscale is not signed in, so there is no login to allow yet");
+        println!("  sign in, then run: landlined install");
+        return Ok(false);
+    }
     match owner_login(&status) {
         Some(login) => {
             cfg.allowed_logins.push(login.clone());
             cfg.save()?;
             println!("allowed {login}, the tailnet login that owns this machine");
             println!("  someone else: landlined allow <login>");
+            return Ok(true);
         }
         None => {
             println!("this machine is tagged, so it has no owner login to allow");
             println!("  allow the login your phone uses: landlined allow <login>");
         }
     }
-    Ok(())
+    Ok(false)
 }
 
 /// `landlined allow [login]`: add a login, defaulting to this machine's owner.
@@ -123,7 +128,7 @@ pub fn ensure_serve(cfg: &Config) {
         }
     };
     let target = format!("http://127.0.0.1:{port}");
-    let manual = format!("tailscale serve --bg --https=443 {target}");
+    let manual = doctor::sudo_on_linux(&format!("serve --bg --https=443 {target}"));
     match doctor::serve_state(port) {
         doctor::ServeState::Ours => {
             println!("tailscale serve already forwards to port {port}");
@@ -144,20 +149,15 @@ pub fn ensure_serve(cfg: &Config) {
     // Inherit stdio: if Serve is not yet enabled on the tailnet, Tailscale
     // prints the link that enables it and waits, and the person running this
     // needs to see that link rather than a hang.
-    println!("running: {manual}");
-    let ran = Command::new("tailscale")
+    println!("turning on tailscale serve for port {port}");
+    let ran = crate::tailscale::command()
         .args(["serve", "--bg", "--https=443", &target])
         .status();
     match ran {
         Ok(status) if status.success() => println!("tailscale serve now forwards to port {port}"),
         _ => {
             println!("tailscale serve did not complete; run it yourself:");
-            if cfg!(target_os = "linux") {
-                println!("  sudo {manual}");
-                println!("  (or once: sudo tailscale set --operator=$USER)");
-            } else {
-                println!("  {manual}");
-            }
+            println!("  {manual}");
         }
     }
 }

@@ -139,9 +139,17 @@ case ":${PATH}:" in
         ;;
 esac
 
+# Finish the setup by full path, because install_dir may not be on PATH yet.
+# stdin is this script when it is piped into sh, so nothing below may read it.
 say ""
-say "Next steps:"
-say "  landlined install    # starts at login, allows your tailnet login, turns on tailscale serve"
-say "  landlined doctor     # checks every step and prints the address for the app"
+if curl -s -o /dev/null --max-time 2 http://127.0.0.1:7777/; then
+    # An upgrade. Restarting would end its sessions, so that is left to the owner.
+    say "landline install: already running; it uses this version after its next restart"
+else
+    say "landline install: setting up"
+    if "$install_path" install </dev/null; then
+        sleep 2
+    fi
+fi
 say ""
-say "Then add this machine's ts.net hostname (e.g. macbook.<tailnet>.ts.net) in the iOS app."
+"$install_path" doctor </dev/null

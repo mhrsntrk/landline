@@ -89,7 +89,7 @@ impl Config {
         let contents = match std::fs::read_to_string(&path) {
             Ok(contents) => contents,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                tracing::info!(path = %path.display(), "no config file found, using defaults");
+                tracing::debug!(path = %path.display(), "no config file found, using defaults");
                 return Ok(Config::default());
             }
             Err(err) => {
