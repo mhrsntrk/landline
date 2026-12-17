@@ -308,6 +308,19 @@ fn refuse_shared_folder_as_root(dir: &std::path::Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The process umask. Reading it means setting it, so it is set straight
+/// back; the command is single-threaded at this point.
+#[cfg(unix)]
+// `mode_t` is u16 on macOS and u32 on Linux, so the conversion is needed on one
+// and a no-op on the other.
+#[allow(clippy::useless_conversion)]
+fn current_umask() -> u32 {
+    // SAFETY: umask has no preconditions and cannot fail.
+    let mask = unsafe { libc::umask(0o077) };
+    unsafe { libc::umask(mask) };
+    u32::from(mask)
+}
+
 /// A file only we can read, created fresh: never follows a link someone left
 /// at that name, and never exists for a moment with looser permissions.
 #[cfg(unix)]
@@ -433,8 +446,10 @@ fn write_in_place(target: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> 
                 std::os::unix::fs::fchown(&file, Some(meta.uid()), Some(meta.gid()))?;
             }
         } else {
+            // A new file gets what any other new file here would: 0666
+            // less the umask, never a fixed mode.
             use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(std::fs::Permissions::from_mode(0o644))?;
+            file.set_permissions(std::fs::Permissions::from_mode(0o666 & !current_umask()))?;
         }
         std::fs::rename(&temp, target)
             .with_context(|| format!("cannot replace {}", target.display()))?;
@@ -518,6 +533,11 @@ mod tests {
             0o640
         );
         let fresh = resolve(dir.join("new.txt").to_str().unwrap()).unwrap();
+        write_in_place(&fresh, b"x").unwrap();
+        assert_eq!(
+            std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o777,
+            0o666 & !current_umask()
+        );
         assert_eq!(fresh.file_name().unwrap(), "new.txt");
         std::fs::remove_dir_all(&dir).unwrap();
     }
