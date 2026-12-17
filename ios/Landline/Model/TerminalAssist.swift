@@ -31,15 +31,21 @@ enum TapToMove {
 ///
 /// The phone only holds what it has been sent. Inside tmux that is one screen,
 /// because tmux keeps the scrollback, so the search is handed to tmux: its
-/// command prompt runs copy mode and a backward search, which works in emacs
-/// and vi key tables alike.
+/// command prompt runs copy mode and a backward plain-text search (not a
+/// regular expression), which works in emacs and vi key tables alike. Needs
+/// tmux 3.2 or later.
 enum TmuxSearch {
     /// The keystrokes, or nil for a term the command line cannot carry safely.
+    ///
+    /// No Return at the end. The leader is the host's setting, and if it is not
+    /// really tmux's prefix these keys land at the shell prompt instead; there
+    /// they sit as visible text until the person presses Return, rather than
+    /// running.
     static func keys(for term: String, leader: UInt8) -> [UInt8]? {
         guard !term.isEmpty, term.count <= 200,
               !term.contains(where: { "'\\;\"\n\r\t$".contains($0) || $0.asciiValue.map { $0 < 0x20 } == true })
         else { return nil }
         return [leader, UInt8(ascii: ":")]
-            + Array("copy-mode ; send-keys -X search-backward '\(term)'".utf8) + [0x0d]
+            + Array("copy-mode ; send-keys -X search-backward-text '\(term)'".utf8)
     }
 }

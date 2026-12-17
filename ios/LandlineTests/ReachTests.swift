@@ -53,6 +53,9 @@ final class HostStatusTests: XCTestCase {
         XCTAssertNil(HostStatus().summary)
         XCTAssertEqual(HostStatus.duration(59), "1M")
         XCTAssertEqual(HostStatus.duration(7_200), "2H")
+        XCTAssertEqual(HostStatus.bytes(21_500_000_000), "22 GB")
+        XCTAssertEqual(HostStatus.bytes(1_500_000_000_000), "1.5 TB")
+        XCTAssertEqual(HostStatus.bytes(512), "512 B")
     }
 
     func testDecodesWithMissingFields() throws {

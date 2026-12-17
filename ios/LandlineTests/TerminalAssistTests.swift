@@ -27,7 +27,7 @@ final class TerminalAssistTests: XCTestCase {
         let keys = TmuxSearch.keys(for: "error 42", leader: 0x02)!
         XCTAssertEqual(keys.first, 0x02)
         XCTAssertEqual(String(decoding: keys.dropFirst(), as: UTF8.self),
-                       ":copy-mode ; send-keys -X search-backward 'error 42'\r")
+                       ":copy-mode ; send-keys -X search-backward-text 'error 42'")
         for bad in ["", "it's", "a;b", "a\nb", "$(x)", "a\u{1b}b", String(repeating: "x", count: 201)] {
             XCTAssertNil(TmuxSearch.keys(for: bad, leader: 0x02), bad)
         }

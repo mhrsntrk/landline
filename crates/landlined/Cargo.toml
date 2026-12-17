@@ -29,6 +29,11 @@ futures-util = "0.3"
 qrcode = { version = "0.14", default-features = false }
 tokio-util = { version = "0.7", features = ["io"] }
 
+[target.'cfg(unix)'.dependencies]
+# geteuid only, for refusing root edits in folders other users control. Already
+# in the tree through tokio.
+libc = "0.2"
+
 [features]
 harness = []
 
