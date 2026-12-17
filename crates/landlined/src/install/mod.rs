@@ -16,8 +16,16 @@ pub fn install() -> Result<()> {
     let mut cfg = crate::config::Config::load()?;
     // Before the service starts, so the daemon reads the allowlist on its
     // first start rather than needing a restart.
-    crate::setup::ensure_allowed_login(&mut cfg)?;
+    let was_running = crate::doctor::listener_check(&cfg.listen).is_ok();
+    let allowed = crate::setup::ensure_allowed_login(&mut cfg)?;
     platform_install()?;
+    if allowed && was_running {
+        // A daemon left running by an earlier, unfinished `install` read the
+        // empty allowlist and would keep refusing the phone.
+        if let Err(err) = restart() {
+            println!("restart the daemon so the allowed login takes effect ({err:#})");
+        }
+    }
     crate::setup::ensure_serve(&cfg);
     println!();
     println!("check it: landlined doctor");

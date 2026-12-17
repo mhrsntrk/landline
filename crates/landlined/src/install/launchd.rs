@@ -76,12 +76,21 @@ pub fn install() -> Result<()> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
-    std::fs::write(&plist_path, plist(&exe, &log_dir))
+    let contents = plist(&exe, &log_dir);
+    let unchanged = std::fs::read_to_string(&plist_path).is_ok_and(|old| old == contents);
+    std::fs::write(&plist_path, contents)
         .with_context(|| format!("failed to write {}", plist_path.display()))?;
     println!("wrote {}", plist_path.display());
 
     let domain = format!("gui/{}", uid()?);
     let plist_str = plist_path.display().to_string();
+    // A second `install` is the normal way to finish a setup that started
+    // before Tailscale was ready. Bootstrapping a loaded agent is an error.
+    let service = format!("{domain}/{LABEL}");
+    if unchanged && super::run_checked("launchctl", &["print", &service]).is_ok() {
+        println!("launchd agent {LABEL} is already loaded");
+        return Ok(());
+    }
     if let Err(err) = super::run_checked("launchctl", &["bootstrap", &domain, &plist_str]) {
         println!("launchctl bootstrap failed ({err:#}); falling back to `launchctl load -w`");
         super::run_checked("launchctl", &["load", "-w", &plist_str])?;

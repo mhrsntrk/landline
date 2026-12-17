@@ -90,9 +90,12 @@ user can do that; wait for them rather than working around it.
 landlined doctor
 ```
 
-Nine checks on macOS and Linux, eight on Windows, which has no admin socket. Every one must pass. The last line prints the exact
-`wss://<machine>.<tailnet>.ts.net/v1/shell` URL, and the hostname in it is what
-the user types into the app.
+Nine checks on macOS and Linux, eight on Windows, which has no admin socket. Every one must pass. It ends with the
+machine's `<machine>.<tailnet>.ts.net` address, and from 0.6.0 a QR code of it.
+
+The code in your own captured output usually cannot be scanned. Give the user the
+address, and tell them to run `landlined qr` in their own terminal to see the code. Older
+daemons have neither; there the address is enough.
 
 If a check fails, read what it says rather than guessing: it names the missing
 piece and, for the serve mapping, the exact command to run.
@@ -115,7 +118,8 @@ piece and, for the serve mapping, the exact command to run.
 
 ## In the app
 
-Add a host with the `ts.net` hostname from `doctor`, port 443, TLS on.
+Scan the code, or type the `ts.net` address `doctor` ends with, in the last step of
+the setup guide. Port 443 and TLS are assumed.
 
 **If they use tmux, set the leader to match their machine.** The app defaults to
 tmux's own `C-b`, and a prefix tmux is not listening for is discarded in silence,

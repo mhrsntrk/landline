@@ -69,9 +69,9 @@ __BOTTLE_BLOCK__
 
         landlined install
 
-      Then add this machine's ts.net hostname in the iOS app.
+      Then get the address to type into the iOS app, or what to fix first:
 
-      Check it with `landlined doctor`, which reports the URL to enter.
+        landlined doctor
     EOS
   end
 
