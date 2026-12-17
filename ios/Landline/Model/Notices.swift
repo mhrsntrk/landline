@@ -198,6 +198,14 @@ final class NoticeDelegate: NSObject, UIApplicationDelegate, UNUserNotificationC
         return true
     }
 
+    /// Only to hear quick actions: SwiftUI still owns the window.
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+        configuration.delegateClass = QuickActionSceneDelegate.self
+        return configuration
+    }
+
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
         async -> UNNotificationPresentationOptions { [.banner, .sound] }
 

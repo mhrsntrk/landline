@@ -50,6 +50,9 @@ pub fn run(cfg: &Config) -> anyhow::Result<()> {
     // 9. The URL to enter in the app.
     report("app url", app_url(&status), &mut first);
 
+    // Not a check: a machine that sleeps works until the moment it is needed.
+    warn("sleep", crate::power::sleep_check());
+
     println!();
     match first {
         None => {
@@ -109,6 +112,15 @@ pub fn status(cfg: &Config) -> anyhow::Result<()> {
     println!("{:<10} {backend}", "tailscale");
 
     Ok(())
+}
+
+/// Print one aligned line that never fails the run.
+fn warn(name: &str, result: Result<String, String>) {
+    match result {
+        Ok(detail) if detail.is_empty() => {}
+        Ok(detail) => println!("{name:<NAME_WIDTH$} ok ({detail})"),
+        Err(advice) => println!("{name:<NAME_WIDTH$} WARN: {advice}"),
+    }
 }
 
 /// Print one aligned check line and keep the first failure.

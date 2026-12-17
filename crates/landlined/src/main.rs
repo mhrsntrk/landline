@@ -11,6 +11,7 @@ mod doctor;
 mod files;
 mod install;
 mod pair;
+mod power;
 mod pty;
 mod ring;
 mod server;

@@ -314,6 +314,13 @@ struct HostListView: View {
         .accessibilityLabel(Text("app settings"))
     }
 
+    private func silence(for host: Host) -> SilenceContext {
+        SilenceContext(
+            tailscaleOn: DemoSeed.tailscaleOn ?? TailscaleStatus.isOn(),
+            anotherAnswers: store.hosts.contains { $0.id != host.id && reachability.diagnosis(for: $0) == .reachable },
+            fact: HostFacts.fact(for: host.id))
+    }
+
     private var noticeOffer: some View {
         VStack(alignment: .leading, spacing: Theme.Metric.grid * 3) {
             Text("Get a notification when a computer needs you, even with Landline closed?")
@@ -358,6 +365,7 @@ struct HostListView: View {
                             diagnosis: reachability.diagnosis(for: host),
                             now: now,
                             waiting: activity.count(for: host),
+                            silence: silence(for: host),
                             dense: isSidebar)
                         .background { extentReporter }
                 }
@@ -553,6 +561,7 @@ private struct HostRow: View {
     let now: Date
     /// Sessions on this host waiting on their user (`HostActivity`).
     var waiting: Int = 0
+    var silence = SilenceContext()
 
     private var level: StatusSquare.Level { diagnosis.level }
     /// The sidebar column, at roughly two thirds of the width the same row gets
@@ -580,7 +589,7 @@ private struct HostRow: View {
                 // stays two lines; a row that is not tells you which of the
                 // four things went wrong, because "offline" is a fact nobody
                 // can act on.
-                if let advice = diagnosis.advice {
+                if let advice = diagnosis.advice(silence, now: now) {
                     proseText(advice)
                         .llProse(Theme.inkMuted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -867,6 +876,7 @@ final class HostReachability {
                 // await is a warning today and an error in Swift 6.
                 guard let self else { return }
                 let diagnosis = await Self.probeOne(host: host, session: self.session)
+                if diagnosis == .reachable { HostFacts.update(host.id) { $0.lastSeen = .now } }
                 await MainActor.run { self.diagnoses[host.id] = diagnosis }
             }
         }
@@ -962,7 +972,31 @@ enum HostDiagnosis: Equatable {
     }
 
     /// One sentence naming the next thing to try.
-    var advice: String? {
+    var advice: String? { advice(SilenceContext()) }
+
+    /// The same, using what else is known. From a phone, asleep, switched off
+    /// and Tailscale off over there all look the same, a timeout; the firm
+    /// facts are Tailscale here, and whether other machines answer.
+    func advice(_ context: SilenceContext, now: Date = .now) -> String? {
+        switch self {
+        case .noAnswer, .nameDoesNotResolve:
+            guard context.tailscaleOn else {
+                return "Tailscale looks off on this device. Open it and switch it on."
+            }
+            guard self == .noAnswer, context.anotherAnswers else { return plainAdvice }
+            let seen = context.fact.lastSeen.map {
+                " Last answered \(RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: now))."
+            } ?? ""
+            if let minutes = context.fact.sleepMinutes, minutes > 0 {
+                return "Your other computers answer, so this one is most likely asleep: it sleeps after \(minutes) min idle. Wake it, then run `sudo pmset -c sleep 0` on it to keep it awake on power." + seen
+            }
+            return "Your other computers answer, so this one is asleep, switched off, or its Tailscale is off. Wake it, then run `landlined doctor` on it." + seen
+        default:
+            return plainAdvice
+        }
+    }
+
+    private var plainAdvice: String? {
         switch self {
         case .unknown, .checking, .reachable:
             return nil
