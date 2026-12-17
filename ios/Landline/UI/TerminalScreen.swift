@@ -188,8 +188,16 @@ struct TerminalScreen: View {
             TerminalPresence.visible = max(0, TerminalPresence.visible - 1)
             let live = closeLiveSpan()
             if !DemoSeed.isActive {
+                let paid = purchases.access.hasFullAccess()
+                let defaults = UserDefaults.standard
+                let lastOffered = defaults.object(forKey: FreeSessions.offeredKey) as? Int
+                if !paid, purchases.free.shouldOffer(lastOffered: lastOffered) {
+                    defaults.set(purchases.free.remaining, forKey: FreeSessions.offeredKey)
+                    defaults.set(true, forKey: FreeSessions.offerPendingKey)
+                }
+                // Not the moment to ask for a rating as well.
                 RatingPrompt().recordSession(liveFor: live,
-                                             hasAccess: purchases.access.hasFullAccess() || purchases.free.remaining > 0)
+                                             hasAccess: paid || purchases.free.remaining > 1)
             }
             // Both objects are stored in `@State` on this view *and* hold
             // closures that captured it, so each retains itself through its own

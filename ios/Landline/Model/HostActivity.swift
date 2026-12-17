@@ -52,6 +52,8 @@ final class HostActivity {
                 do {
                     let sessions = try await api.sessions(on: host, secret: secret)
                     waiting[host.id] = sessions.filter { $0.attention != nil }.count
+                    // On screen now, so not worth a notification later.
+                    AttentionNotices.markSeen(host, sessions: sessions)
                 } catch {
                     waiting[host.id] = nil
                 }

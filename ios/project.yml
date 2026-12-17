@@ -48,6 +48,8 @@ targets:
         UILaunchScreen: {}
         NSFaceIDUsageDescription: "Unlock your hosts."
         NSCameraUsageDescription: "Scan the code on your computer's screen to add it. Nothing is recorded."
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.landlineclient.app.attention]
         CFBundleURLTypes:
           - CFBundleURLName: com.landlineclient.app
             CFBundleURLSchemes: [landline]

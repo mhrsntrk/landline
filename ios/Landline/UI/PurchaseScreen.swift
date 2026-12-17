@@ -169,7 +169,8 @@ struct PurchaseScreen: View {
         case .trial(let end): "Trial: \(TrialCountdown.remaining(until: end, now: now).lowercased())."
         case .unlocked: "Landline is yours."
         case .checking, .notPurchased, .expired:
-            freeLeft > 0 ? "Your computer's terminal, anywhere." : "Keep \(hostName ?? "your computer") in your pocket."
+            freeLeft > 1 ? "Your computer's terminal, anywhere."
+                : freeLeft == 1 ? "One free session left." : "Keep \(hostName ?? "your computer") in your pocket."
         }
     }
 

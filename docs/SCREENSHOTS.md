@@ -140,6 +140,11 @@ cannot reach any of them.
 |---|---|
 | `LANDLINE_DEMO` | seeds hosts and parks the run on a screen (`live`, `liveleader`, `liveresize`, `index`, `fullindex`, `keybar`, `edit`, …) |
 | `LANDLINE_DEMO_ENDPOINT` | `studio.tail4f1a.ts.net@127.0.0.1:7788`: the seeded host keeps the tailnet name it *prints* and dials the harness daemon instead |
+| `LANDLINE_DEMO_SETUP_STEP` | `0` to `4`: park the setup guide on one step |
+| `LANDLINE_DEMO_TAILSCALE` | `1` or `0`: what the guide's Tailscale check reports, since a simulator sees the Mac's interfaces |
+| `LANDLINE_DEMO_FREE_LEFT` | free sessions left, with `LANDLINE_DEMO_ACCESS` (default all) |
+| `LANDLINE_DEMO_FRESH` | `1`: start as a first launch, deleting saved hosts and the guide's progress (UI tests) |
+| `LANDLINE_DEMO_NOTICE_CHECK` | seconds: run the background "needs you" check that long after the app leaves the screen. With a harness daemon, unset `TMUX` or its tmux joins yours |
 | `LANDLINE_DEMO_KEYBAR` | `tmux`: a key row carrying the leader and the window keys |
 | `LANDLINE_DEMO_SECTION` | which host setting screen the edit sheet opens on |
 | `LANDLINE_DEMO_CHAIN` | which startup-command shape the edit sheet is seeded with |

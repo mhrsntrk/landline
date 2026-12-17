@@ -68,6 +68,8 @@ struct SettingsView: View {
             Hairline()
             scrollSpeed
             Hairline()
+            AttentionNoticeToggle()
+            Hairline()
             SummaryRow(label: "PURCHASE", value: "VIEW", detail: nil) {
                 route = .purchase
             }
@@ -864,5 +866,27 @@ struct SquareGlyphButtonStyle: ButtonStyle {
                 .contentShape(Rectangle().inset(by: -6))
                 .animation(Theme.Motion.state, value: configuration.isPressed)
         }
+    }
+}
+
+/// Notifications when a machine needs you. Off until asked for, and turning it
+/// on asks iOS first.
+private struct AttentionNoticeToggle: View {
+    @AppStorage(AttentionNotices.enabledKey) private var enabled = false
+    @State private var refused = false
+
+    var body: some View {
+        InstrumentToggle(
+            title: "NOTIFY WHEN A COMPUTER NEEDS YOU",
+            isOn: Binding(get: { enabled }, set: { on in
+                Task {
+                    let allowed = await AttentionNotices.set(on)
+                    refused = on && !allowed
+                }
+            }),
+            note: refused
+                ? "Notifications are off for Landline in iOS Settings."
+                : "When a program rings the bell or asks for you. iOS decides when Landline may check, so a notice can come some minutes late.")
+            .padding(.vertical, Theme.Metric.grid * 4)
     }
 }

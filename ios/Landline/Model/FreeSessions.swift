@@ -40,6 +40,15 @@ final class FreeSessions {
 
     var remaining: Int { max(0, Self.allowance - record.used) }
 
+    /// The offer is shown once with one session left and once with none, after
+    /// the session that got there, never in the middle of one.
+    static let offeredKey = "freeSessions.offeredAt"
+    static let offerPendingKey = "freeSessions.offerPending"
+
+    func shouldOffer(lastOffered: Int?) -> Bool {
+        remaining <= 1 && remaining < (lastOffered ?? Self.allowance)
+    }
+
     /// Whether a terminal may open now without the unlock.
     func canOpen(at now: Date = .now) -> Bool { remaining > 0 || isSameSession(at: now) }
 

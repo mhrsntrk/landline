@@ -91,3 +91,21 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertEqual(findings, [])
     }
 }
+
+final class NoticeFlowTests: XCTestCase {
+    /// Turning notices on asks iOS, and the answer sticks.
+    func testTurningNoticesOnAsksPermission() {
+        let app = XCUIApplication()
+        app.launchEnvironment = ["LANDLINE_DEMO": "settings", "LANDLINE_DEMO_ACCESS": "unlocked"]
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        app.launch()
+        let toggle = app.buttons["NOTIFY WHEN A COMPUTER NEEDS YOU"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.tap()
+        let allow = springboard.buttons["Allow"]
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        XCTAssertTrue(NSPredicate(format: "value == %@", "on").evaluate(with: toggle) ||
+                      XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "on"),
+                                                                     object: toggle)], timeout: 5) == .completed)
+    }
+}
