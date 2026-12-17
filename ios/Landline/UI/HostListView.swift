@@ -996,8 +996,11 @@ enum HostDiagnosis: Equatable {
                 return "Tailscale looks off on this device. Open it and switch it on."
             }
             guard self == .noAnswer, context.anotherAnswers else { return plainAdvice }
-            let seen = context.fact.lastSeen.map {
-                " Last answered \(RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: now))."
+            let seen = context.fact.lastSeen.map { date -> String in
+                // The sentence around it is English; so is this.
+                let formatter = RelativeDateTimeFormatter()
+                formatter.locale = Locale(identifier: "en_US")
+                return " Last answered \(formatter.localizedString(for: date, relativeTo: now))."
             } ?? ""
             if let minutes = context.fact.sleepMinutes, minutes > 0 {
                 return "Your other computers answer, so this one is most likely asleep: it sleeps after \(minutes) min idle. Wake it, then run `sudo pmset -c sleep 0` on it to keep it awake on power." + seen

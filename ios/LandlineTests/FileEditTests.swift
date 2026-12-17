@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import Landline
 
 final class FileEditTests: XCTestCase {
@@ -21,6 +22,21 @@ final class FileEditTests: XCTestCase {
         let mixed = EditBuffer("a\r\nb\n")
         XCTAssertFalse(mixed.crlf)
         XCTAssertEqual(mixed.saved("a\r\nb\nc\n"), "a\r\nb\nc\n")
+    }
+
+    /// What a real text view hands back after one change, around the change.
+    @MainActor
+    func testATextViewKeepsEverythingItDidNotTouch() {
+        let nasty = "\u{FEFF}bom line\r\nunix line\nlone\rcr\ttab  trailing  \nsep\u{2028}here\nno final newline"
+        let buffer = EditBuffer(nasty)
+        let view = UITextView()
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.text = buffer.editable
+        view.selectedRange = NSRange(location: (view.text as NSString).length, length: 0)
+        view.insertText("!")
+        let saved = buffer.saved(view.text)
+        XCTAssertEqual(Array(saved.utf8), Array((nasty + "!").utf8))
     }
 
     func testEditDecodes() throws {

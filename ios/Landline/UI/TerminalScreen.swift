@@ -554,7 +554,7 @@ struct TerminalScreen: View {
                 }
                 Text(tmuxSearch == nil
                      ? "Searches what this screen has received since it opened."
-                     : "Searches what this screen has received. In tmux, IN TMUX searches its whole history.")
+                     : "Searches what this screen has received. IN TMUX types tmux's own search of its whole history; press Return to run it.")
                     .llProse(Theme.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -945,6 +945,7 @@ struct TerminalScreen: View {
                         .llValue(Theme.inkBright)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .accessibilityLabel(Text(edit.spokenName))
                     Spacer(minLength: 0)
                     Button("OPEN") { editing = edit }
                         .buttonStyle(InstrumentButtonStyle(emphasis: .primary))
@@ -1273,10 +1274,15 @@ struct TerminalScreen: View {
             }
             demoAttachIfAsked()
             #if DEBUG
-            // Debug hook: open the find band once attached. A simulator's
-            // synthesized ⌘F does not survive a non-US keyboard layout.
-            if ProcessInfo.processInfo.environment["LANDLINE_DEMO_FIND"] == "1", !finding {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { openFind() }
+            // Debug hook: type a line into the session, then open the find
+            // band, so a UI test has known output to search without fingers
+            // on a terminal (every synthesized keystroke there waits out the
+            // display link).
+            if let seed = ProcessInfo.processInfo.environment["LANDLINE_DEMO_FIND"], !finding {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    sendPasted(Array((seed + "\r").utf8))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { openFind() }
+                }
             }
             #endif
             // Debug screenshot hook, the same idiom as `DemoSeed`: arm the

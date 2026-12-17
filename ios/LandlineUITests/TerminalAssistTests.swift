@@ -45,17 +45,23 @@ final class TerminalAssistUITests: XCTestCase {
 
     func testFindSearches() throws {
         // Opened by a debug hook: ⌘F needs a real keyboard (phone checklist).
-        let app = try launchLive(["LANDLINE_DEMO_FIND": "1"])
+        let app = try launchLive(["LANDLINE_DEMO_FIND": "clear; echo needle42; echo hay; echo needle42"])
         let field = app.textFields["find in the output"]
         XCTAssertTrue(field.waitForExistence(timeout: 5), "find did not open")
-        field.typeText("abcdef")
+        field.typeText("needle42")
         app.buttons["OLDER"].tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+/[0-9]+'")).firstMatch
             .waitForExistence(timeout: 5), "no match count")
         let found = XCTAttachment(screenshot: app.screenshot())
         found.name = "find"; found.lifetime = .keepAlways; add(found)
-        XCTAssertTrue(app.buttons["IN TMUX"].exists)
-        app.buttons["DONE"].tap()
+        // `clear` wiped the command line, so two on screen.
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH '/2'")).firstMatch.exists,
+                      "expected two matches")
+        // Hands the search to tmux: the pane goes into copy mode, checked
+        // from the host side with `tmux display -p '#{pane_in_mode}'`.
+        app.buttons["IN TMUX"].tap()
+        XCTAssertFalse(app.textFields["find in the output"].waitForExistence(timeout: 2))
+        app.typeText("\n")
     }
 }
 
@@ -78,6 +84,9 @@ final class FileEditorUITests: XCTestCase {
         editor.tap()
         app.typeText("# edited on the phone\n")
         XCTAssertTrue(app.staticTexts["EDITED / NOT SAVED"].waitForExistence(timeout: 5))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "editor"; shot.lifetime = .keepAlways; add(shot)
+        try app.performAccessibilityAudit(for: [.contrast, .elementDetection, .hitRegion, .sufficientElementDescription])
         app.buttons["SAVE"].tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 10), "the editor did not close after saving")
     }

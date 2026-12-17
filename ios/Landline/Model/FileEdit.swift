@@ -6,6 +6,9 @@ struct HostEdit: Decodable, Identifiable, Hashable {
     let name: String
     let bytes: Int
     let openedAt: Int
+
+    /// The name as VoiceOver should say it: `site.conf` is "site dot conf".
+    var spokenName: String { name.replacingOccurrences(of: ".", with: " dot ") }
 }
 
 /// The text as the editor holds it, and back.

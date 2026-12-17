@@ -771,6 +771,7 @@ dependencies = [
  "directories",
  "futures-util",
  "landline-proto",
+ "libc",
  "portable-pty",
  "qrcode",
  "rand 0.8.8",

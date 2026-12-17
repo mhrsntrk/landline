@@ -30,8 +30,7 @@ struct FileEditorView: View {
                 Hairline()
             }
             if buffer != nil {
-                PlainTextEditor(text: $text)
-                    .accessibilityLabel(Text("contents of \(edit.name)"))
+                PlainTextEditor(text: $text, label: "contents of \(edit.spokenName)")
             } else if failure == nil {
                 MicroLabel("LOADING")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -60,6 +59,7 @@ struct FileEditorView: View {
                     .llTitle()
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .accessibilityLabel(Text("editing \(edit.spokenName)"))
                 MicroLabel(changed ? "EDITED / NOT SAVED" : "FROM HOST / \(edit.bytes) BYTES")
                     .padding(.top, Theme.Metric.grid * 2)
                     .llMeasuredColumn()
@@ -110,6 +110,8 @@ struct FileEditorView: View {
 /// autocorrect or capitals, and a TAB key, because a config file is not prose.
 struct PlainTextEditor: UIViewRepresentable {
     @Binding var text: String
+    /// What VoiceOver calls it.
+    var label = "text"
 
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
@@ -131,17 +133,10 @@ struct PlainTextEditor: UIViewRepresentable {
         view.keyboardDismissMode = .interactive
         view.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         view.accessibilityIdentifier = "file-editor"
-        let bar = UIToolbar()
-        bar.barStyle = .black
-        bar.items = [
-            UIBarButtonItem(title: "TAB", style: .plain, target: context.coordinator,
-                            action: #selector(Coordinator.insertTab)),
-            UIBarButtonItem(systemItem: .flexibleSpace),
-            UIBarButtonItem(title: "HIDE KEYBOARD", style: .plain, target: view,
-                            action: #selector(UIResponder.resignFirstResponder)),
-        ]
-        bar.items?.first?.accessibilityLabel = "tab"
-        bar.sizeToFit()
+        view.accessibilityLabel = label
+        let bar = EditorKeyStrip(
+            tab: UIAction { [weak coordinator = context.coordinator] _ in coordinator?.insertTab() },
+            hide: UIAction { [weak view] _ in view?.resignFirstResponder() })
         view.inputAccessoryView = bar
         context.coordinator.view = view
         return view
@@ -160,8 +155,54 @@ struct PlainTextEditor: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) { text.wrappedValue = textView.text }
 
-        @objc func insertTab() {
+        func insertTab() {
             view?.insertText("\t")
         }
+    }
+}
+
+/// Two keys over the keyboard, drawn like the terminal's key bar rather than as
+/// system capsules (DESIGN.md: micro-caps, hairlines, no fills).
+final class EditorKeyStrip: UIView {
+    init(tab: UIAction, hide: UIAction) {
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: Theme.Metric.hitTarget))
+        autoresizingMask = .flexibleWidth
+        backgroundColor = UIColor(Theme.panel)
+        let rule = UIView()
+        rule.backgroundColor = UIColor(Theme.rule)
+        rule.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(rule)
+        let tabKey = Self.key("TAB", spoken: "tab", action: tab)
+        let hideKey = Self.key("HIDE KEYBOARD", spoken: "hide keyboard", action: hide)
+        let row = UIStackView(arrangedSubviews: [tabKey, UIView(), hideKey])
+        row.axis = .horizontal
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            rule.topAnchor.constraint(equalTo: topAnchor),
+            rule.leadingAnchor.constraint(equalTo: leadingAnchor),
+            rule.trailingAnchor.constraint(equalTo: trailingAnchor),
+            rule.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Theme.Metric.gutter - 12),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(Theme.Metric.gutter - 12)),
+            tabKey.widthAnchor.constraint(greaterThanOrEqualToConstant: Theme.Metric.hitTarget),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private static func key(_ title: String, spoken: String, action: UIAction) -> UIButton {
+        var config = UIButton.Configuration.plain()
+        config.attributedTitle = AttributedString(title, attributes: AttributeContainer([
+            .font: UIFont.monospacedSystemFont(ofSize: 11, weight: .medium),
+            .kern: 0.8,
+            .foregroundColor: UIColor(Theme.ink),
+        ]))
+        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
+        let button = UIButton(configuration: config, primaryAction: action)
+        button.accessibilityLabel = spoken
+        return button
     }
 }

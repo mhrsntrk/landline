@@ -217,13 +217,17 @@ pub async fn delete_handler(
 #[cfg(unix)]
 pub fn run(path: &str) -> anyhow::Result<()> {
     use anyhow::Context;
+    use std::os::unix::fs::MetadataExt;
 
     let target = resolve(path)?;
+    let dir = target.parent().context("no folder")?.to_path_buf();
+    refuse_shared_folder_as_root(&dir)?;
     let original = match std::fs::read(&target) {
         Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e).with_context(|| format!("cannot read {path}")),
     };
+    let identity = std::fs::metadata(&target).ok().map(|m| (m.dev(), m.ino()));
     let bytes = original.clone().unwrap_or_default();
     if bytes.len() > MAX_EDIT_BYTES {
         anyhow::bail!("{path} is over 1 MiB, too large to edit on the phone");
@@ -235,6 +239,14 @@ pub fn run(path: &str) -> anyhow::Result<()> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string());
+    // Before the phone is involved: finding out we cannot write only after
+    // someone has typed their change would be the worst time.
+    preflight(&target, &dir).map_err(|e| {
+        anyhow::anyhow!(
+            "cannot write {}: {e}. If it needs root, run `sudo landlined edit {path}`",
+            target.display()
+        )
+    })?;
 
     let op = serde_json::json!({ "op": "edit", "name": name, "text": text }).to_string();
     eprintln!(
@@ -254,19 +266,118 @@ pub fn run(path: &str) -> anyhow::Result<()> {
         eprintln!("{name}: unchanged");
         return Ok(());
     }
+    // From here on the phone believes it saved, so the text is never dropped:
+    // if it cannot go where it belongs, it goes somewhere it can be found.
     let now = std::fs::read(&target).ok();
-    if now != original {
-        let aside = target.with_file_name(format!("{name}.landline"));
-        std::fs::write(&aside, saved)
-            .with_context(|| format!("cannot write {}", aside.display()))?;
+    let now_identity = std::fs::metadata(&target).ok().map(|m| (m.dev(), m.ino()));
+    if now != original || now_identity != identity {
+        let kept = keep_aside(&target, saved.as_bytes())?;
         anyhow::bail!(
             "{name} changed on this machine while you edited it, so it was left alone. Your version is in {}",
-            aside.display()
+            kept.display()
         );
     }
-    write_in_place(&target, saved.as_bytes())?;
+    if let Err(err) = write_in_place(&target, saved.as_bytes()) {
+        let kept = keep_aside(&target, saved.as_bytes())?;
+        anyhow::bail!(
+            "could not write {name} ({err:#}). Your version is in {}",
+            kept.display()
+        );
+    }
     eprintln!("{name}: saved");
     Ok(())
+}
+
+/// Root writing into a folder another user can change could be steered into
+/// writing somewhere else entirely, so, as `sudoedit` does, it is refused.
+#[cfg(unix)]
+fn refuse_shared_folder_as_root(dir: &std::path::Path) -> anyhow::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        return Ok(());
+    }
+    let meta = std::fs::metadata(dir)?;
+    let others_write = meta.mode() & 0o002 != 0 || (meta.mode() & 0o020 != 0 && meta.gid() != 0);
+    if meta.uid() != 0 || others_write {
+        anyhow::bail!(
+            "{} can be changed by another user, so editing there as root is refused. Run `landlined edit` as that user, without sudo",
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
+/// A file only we can read, created fresh: never follows a link someone left
+/// at that name, and never exists for a moment with looser permissions.
+#[cfg(unix)]
+fn create_private(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
+#[cfg(unix)]
+fn temp_beside(target: &std::path::Path, tag: &str) -> std::path::PathBuf {
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    target.with_file_name(format!(".{name}.landline-{tag}-{}", auth::random_hex(4)))
+}
+
+/// Can the save happen at all: a file can be made beside the target, or at
+/// least the target itself can be written.
+#[cfg(unix)]
+fn preflight(target: &std::path::Path, dir: &std::path::Path) -> std::io::Result<()> {
+    let probe = temp_beside(target, "probe");
+    match create_private(&probe) {
+        Ok(_) => std::fs::remove_file(&probe),
+        Err(err) => {
+            if target.exists() {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(target)
+                    .map(|_| ())
+            } else {
+                Err(std::io::Error::new(
+                    err.kind(),
+                    format!("{} is not writable: {err}", dir.display()),
+                ))
+            }
+        }
+    }
+}
+
+/// Puts the phone's text beside the file, or failing that in the temporary
+/// folder, readable only by its owner, and says where.
+#[cfg(unix)]
+fn keep_aside(target: &std::path::Path, bytes: &[u8]) -> anyhow::Result<std::path::PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
+    let owner = std::fs::metadata(target).ok().map(|m| (m.uid(), m.gid()));
+    let beside = target.with_file_name(format!("{name}.landline-{}", auth::random_hex(4)));
+    let elsewhere = std::env::temp_dir().join(format!("{name}.landline-{}", auth::random_hex(4)));
+    for place in [beside, elsewhere] {
+        let Ok(mut file) = create_private(&place) else {
+            continue;
+        };
+        if file.write_all(bytes).and_then(|_| file.sync_all()).is_ok() {
+            if let Some((uid, gid)) = owner {
+                let _ = std::os::unix::fs::fchown(&file, Some(uid), Some(gid));
+            }
+            return Ok(place);
+        }
+        let _ = std::fs::remove_file(&place);
+    }
+    anyhow::bail!("nowhere could be written to keep your version")
 }
 
 #[cfg(windows)]
@@ -297,7 +408,8 @@ fn resolve(path: &str) -> anyhow::Result<std::path::PathBuf> {
 }
 
 /// Writes beside the file and renames over it, so a reader never sees half a
-/// file, keeping its permissions and, when root writes it, its owner.
+/// file, keeping its permissions and, when root writes it, its owner. Where a
+/// rename cannot replace it (a bind-mounted file), writes it in place instead.
 #[cfg(unix)]
 fn write_in_place(target: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
     use anyhow::Context;
@@ -305,13 +417,9 @@ fn write_in_place(target: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> 
     use std::os::unix::fs::MetadataExt;
 
     let existing = std::fs::metadata(target).ok();
-    let name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let temp = target.with_file_name(format!(".{name}.landline-{}", auth::random_hex(4)));
-    let result = (|| -> anyhow::Result<()> {
-        let mut file = std::fs::File::create(&temp).with_context(|| {
+    let temp = temp_beside(target, "save");
+    let renamed = (|| -> anyhow::Result<()> {
+        let mut file = create_private(&temp).with_context(|| {
             format!(
                 "cannot write in {}",
                 temp.parent().unwrap_or(target).display()
@@ -320,19 +428,33 @@ fn write_in_place(target: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> 
         file.write_all(bytes)?;
         file.sync_all()?;
         if let Some(meta) = &existing {
-            std::fs::set_permissions(&temp, meta.permissions())?;
-            if meta.uid() != std::fs::metadata(&temp)?.uid() {
-                std::os::unix::fs::chown(&temp, Some(meta.uid()), Some(meta.gid()))?;
+            file.set_permissions(meta.permissions())?;
+            if meta.uid() != file.metadata()?.uid() || meta.gid() != file.metadata()?.gid() {
+                std::os::unix::fs::fchown(&file, Some(meta.uid()), Some(meta.gid()))?;
             }
+        } else {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o644))?;
         }
         std::fs::rename(&temp, target)
             .with_context(|| format!("cannot replace {}", target.display()))?;
         Ok(())
     })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
+    let Err(rename_err) = renamed else {
+        return Ok(());
+    };
+    let _ = std::fs::remove_file(&temp);
+    if existing.is_none() {
+        return Err(rename_err);
     }
-    result
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(target)
+        .map_err(|e| anyhow::anyhow!("{rename_err:#}; writing in place also failed: {e}"))?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
 }
 
 #[cfg(test)]

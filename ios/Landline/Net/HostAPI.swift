@@ -199,14 +199,22 @@ actor HostAPI {
 
     /// Uptime, load and disk. Throws on a daemon too old to serve it.
     func status(on host: Host, secret: String) async throws -> HostStatus {
-        try await get(HostStatus.self, path: "/v1/status", host: host, secret: secret)
+        guard try await serves("status", on: host, secret: secret) else { throw UploadError.disabled }
+        return try await get(HostStatus.self, path: "/v1/status", host: host, secret: secret)
+    }
+
+    /// Whether this host's daemon names `feature`, from the token it already
+    /// holds, so an older daemon is never asked for what it does not serve.
+    private func serves(_ feature: String, on host: Host, secret: String) async throws -> Bool {
+        try await token(for: host, secret: secret, forceRefresh: false).features.contains(feature)
     }
 
     // MARK: Edits
 
     /// Files `landlined edit` is waiting on, newest first.
     func edits(on host: Host, secret: String) async throws -> [HostEdit] {
-        try await get([HostEdit].self, path: "/v1/edits", host: host, secret: secret)
+        guard try await serves("edit", on: host, secret: secret) else { return [] }
+        return try await get([HostEdit].self, path: "/v1/edits", host: host, secret: secret)
     }
 
     /// The file's text, exactly as the host read it.
@@ -490,9 +498,7 @@ struct HostStatus: Decodable, Equatable {
             let load = String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), load1)
             parts.append(cores.map { "LOAD \(load) OF \($0)" } ?? "LOAD \(load)")
         }
-        if let diskFreeBytes {
-            parts.append(ByteCountFormatter.string(fromByteCount: diskFreeBytes, countStyle: .file).uppercased() + " FREE")
-        }
+        if let diskFreeBytes { parts.append(Self.bytes(diskFreeBytes) + " FREE") }
         return parts.isEmpty ? nil : parts.joined(separator: " / ")
     }
 
@@ -500,6 +506,16 @@ struct HostStatus: Decodable, Equatable {
     var diskLow: Bool {
         guard let diskFreeBytes, let diskTotalBytes, diskTotalBytes > 0 else { return false }
         return Double(diskFreeBytes) / Double(diskTotalBytes) < 0.1
+    }
+
+    /// Decimal units, as Finder counts, and always English digits: the rest of
+    /// the line is English micro-caps.
+    static func bytes(_ count: Int64) -> String {
+        let units = ["B", "KB", "MB", "GB", "TB", "PB"]
+        var value = Double(count), unit = 0
+        while value >= 1000, unit < units.count - 1 { value /= 1000; unit += 1 }
+        let format = value < 10 && unit > 0 ? "%.1f" : "%.0f"
+        return String(format: format, locale: Locale(identifier: "en_US_POSIX"), value) + " " + units[unit]
     }
 
     static func duration(_ seconds: Int) -> String {

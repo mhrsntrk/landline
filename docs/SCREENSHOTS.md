@@ -145,7 +145,7 @@ cannot reach any of them.
 | `LANDLINE_DEMO_FREE_LEFT` | free sessions left, with `LANDLINE_DEMO_ACCESS` (default all) |
 | `LANDLINE_DEMO_FRESH` | `1`: start as a first launch, deleting saved hosts and the guide's progress (UI tests) |
 | `LANDLINE_DEMO_NOTICE_CHECK` | seconds: run the background "needs you" check that long after the app leaves the screen. With a harness daemon, unset `TMUX` or its tmux joins yours |
-| `LANDLINE_DEMO_FIND` | `1`: open the find band once a live session attaches. A synthesized ⌘F does not survive a non-US simulator keyboard |
+| `LANDLINE_DEMO_FIND` | a line: type it into the live session, then open the find band, for a UI test with known output to search |
 | `LANDLINE_DEMO_KEYBAR` | `tmux`: a key row carrying the leader and the window keys |
 | `LANDLINE_DEMO_SECTION` | which host setting screen the edit sheet opens on |
 | `LANDLINE_DEMO_CHAIN` | which startup-command shape the edit sheet is seeded with |

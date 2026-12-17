@@ -18,11 +18,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   LAST COMPUTER AT LAUNCH setting. Both go through Face ID and the purchase check like a tap.
 - `landlined edit <file>` and an editor on the phone: one text file, opened from the host, saved
   back by the command itself (so `sudo` works), with a conflict check, permissions and symlinks
-  kept, and exit 1 on cancel for use as `$EDITOR`. New endpoints under `/v1/edits`, feature `edit`.
+  kept, and exit 1 on cancel for use as `$EDITOR`. Checks it can write before the phone is involved,
+  never drops saved text (kept beside the file or in the temporary folder, owner-only), and refuses
+  to write as root in a folder another user controls. New endpoints under `/v1/edits`, feature `edit`.
 - iOS: tap on the command line to move the cursor there (arrow keys, cursor row only, never in a
   full-screen program unless the session is tmux, never while a program has the mouse).
-- iOS: FIND key and ⌘F search what the screen has received; under tmux, IN TMUX searches tmux's
-  whole history with its own copy mode.
+- iOS: FIND key and ⌘F search what the screen has received; under tmux, IN TMUX types tmux's own
+  plain-text search of its whole history (tmux 3.2 or later) for you to run with Return.
 - Daemon: `doctor` and `install.sh` end with a QR code of this machine's address, and
   `landlined qr` shows it on its own. The code carries a name and grants nothing.
 - iOS: scan that code from the app, or with the Camera app. A link from outside the app is asked
