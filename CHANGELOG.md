@@ -9,6 +9,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Daemon: `doctor` warns, without failing, when a Mac sleeps on its own while plugged in, and
+  prints the `pmset` line that keeps it awake. Landline never changes power settings.
+- iOS: a machine that does not answer says more: Tailscale off on this device, or, when your other
+  machines answer, that it is most likely asleep (with its sleep setting once known) and when it
+  last answered.
+- iOS: long-press the app icon for your four most recently used machines, and an optional OPEN
+  LAST COMPUTER AT LAUNCH setting. Both go through Face ID and the purchase check like a tap.
 - Daemon: `doctor` and `install.sh` end with a QR code of this machine's address, and
   `landlined qr` shows it on its own. The code carries a name and grants nothing.
 - iOS: scan that code from the app, or with the Camera app. A link from outside the app is asked

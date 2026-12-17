@@ -177,6 +177,7 @@ struct TerminalScreen: View {
         .preferredColorScheme(.dark)
         .onAppear {
             TerminalPresence.visible += 1
+            HostFacts.update(host.id) { $0.lastOpened = .now }
             wireUpAndConnect()
             // After the representable has made its view. A hardware keyboard is
             // the normal case on an iPad and this is a terminal, so the

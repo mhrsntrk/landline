@@ -97,6 +97,9 @@ The code in your own captured output usually cannot be scanned. Give the user th
 address, and tell them to run `landlined qr` in their own terminal to see the code. Older
 daemons have neither; there the address is enough.
 
+A `sleep  WARN` line is not a failure: the machine works, until it falls asleep.
+Tell the user, and run the printed `pmset` line only if they agree.
+
 If a check fails, read what it says rather than guessing: it names the missing
 piece and, for the serve mapping, the exact command to run.
 

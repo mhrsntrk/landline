@@ -70,6 +70,8 @@ struct SettingsView: View {
             Hairline()
             AttentionNoticeToggle()
             Hairline()
+            OpenLastToggle()
+            Hairline()
             SummaryRow(label: "PURCHASE", value: "VIEW", detail: nil) {
                 route = .purchase
             }
@@ -887,6 +889,18 @@ private struct AttentionNoticeToggle: View {
             note: refused
                 ? "Notifications are off for Landline in iOS Settings."
                 : "When a program rings the bell or asks for you. iOS decides when Landline may check, so a notice can come some minutes late.")
+            .padding(.vertical, Theme.Metric.grid * 4)
+    }
+}
+
+private struct OpenLastToggle: View {
+    @AppStorage(QuickActions.openLastKey) private var openLast = false
+
+    var body: some View {
+        InstrumentToggle(
+            title: "OPEN LAST COMPUTER AT LAUNCH",
+            isOn: $openLast,
+            note: "Launching Landline goes straight back to the computer you used last. Long-press the app icon for the others.")
             .padding(.vertical, Theme.Metric.grid * 4)
     }
 }

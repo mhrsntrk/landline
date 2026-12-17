@@ -50,8 +50,19 @@ struct LandlineApp: App {
                 .onChange(of: hostStore.hosts.isEmpty, initial: true) { _, empty in
                     if !empty { SetupReminder.cancel() }
                 }
+                .onChange(of: hostStore.hosts, initial: true) { _, hosts in QuickActions.update(hosts) }
+                .task {
+                    // Once per launch, and never over a quick action or a link.
+                    if IntentRouter.shared.pendingHostID == nil, IntentRouter.shared.pendingLink == nil,
+                       let id = QuickActions.lastOpened(hostStore.hosts) {
+                        IntentRouter.shared.pendingHostID = id
+                    }
+                }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .background { AttentionNotices.scheduleNextCheck() }
+                    if phase == .background {
+                        AttentionNotices.scheduleNextCheck()
+                        QuickActions.update(hostStore.hosts)
+                    }
                     #if DEBUG
                     // Stands in for iOS granting a background refresh, which a
                     // simulator never does by itself:
