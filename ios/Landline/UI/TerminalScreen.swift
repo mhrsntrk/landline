@@ -190,6 +190,10 @@ struct TerminalScreen: View {
         .onAppear {
             TerminalPresence.visible += 1
             HostFacts.update(host.id) { $0.lastOpened = .now }
+            // Decided when the terminal opens, not when the daemon answers, so a
+            // free session that was open to begin with is not taken back while
+            // it attaches.
+            admitted = purchases.free.canOpen()
             wireUpAndConnect()
             // After the representable has made its view. A hardware keyboard is
             // the normal case on an iPad and this is a terminal, so the

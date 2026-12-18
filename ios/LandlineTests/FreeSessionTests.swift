@@ -1,3 +1,4 @@
+import Security
 import XCTest
 @testable import Landline
 
@@ -56,7 +57,15 @@ import XCTest
         XCTAssertEqual(FreeSessions(store: store).remaining, FreeSessions.allowance - 1)
     }
 
-    func testTheKeychainRecordRoundTrips() {
+    func testTheKeychainRecordRoundTrips() throws {
+        // An unsigned simulator build (CI) has no keychain at all.
+        let probe: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: "landline.test.probe",
+                                    kSecValueData as String: Data([1])]
+        let status = SecItemAdd(probe as CFDictionary, nil)
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                       kSecAttrService as String: "landline.test.probe"] as CFDictionary)
+        try XCTSkipIf(status == errSecMissingEntitlement, "no keychain in an unsigned build")
         let store = KeychainFreeSessionStore()
         let before = store.load()
         defer { store.save(before ?? FreeSessionRecord()) }
